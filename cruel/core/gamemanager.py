@@ -642,10 +642,10 @@ class gameManager():
 
     def onKeyUp(self, event):
         self.keysHeld.discard(event.key)
-        if self.queuedFromHolding and self.queuedKey is not None and self.queuedKey.key == event.key:
-            self.queuedKey = None  # let go of a held key: it stops at once (no last dig or step after you let go)
         if self.scene != "playing":
             return
+        if self.queuedFromHolding and self.queuedKey is not None and self.queuedKey.key == event.key:
+            self.queuedKey = None  # let go of a held key: it stops at once (no last dig or step after you let go)
         if self.isAction(event.key, "cycle"):
             if self.cycleHeld and not self.cycleUsed and self.pausePage is None:
                 if self.focus == "shop":  # in the shop, Tab switches between Buy and Sell
