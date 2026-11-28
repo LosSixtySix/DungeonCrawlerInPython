@@ -5220,13 +5220,13 @@ class gameManager():
                 break
             if self.scene != "playing":  # "Quit to Title" was chosen
                 continue
+            self.playQueuedKey()  # (with the other keys: before you're marked on the map, so you're drawn where you step)
 
             if "items" in self.openWindows and self.getItemsFromGrid() is None:
                 self.closeWindow("items")
 
             self.grid[self.playerPositionFlat][0] = 1
 
-            self.playQueuedKey()
             self.stepAutoPlay(pygame.time.get_ticks())
             self.stepPatience(pygame.time.get_ticks())
 

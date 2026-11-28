@@ -144,6 +144,43 @@ class PlayerClockTests(RealTimeTest):
         self.assertIsNone(self.game.queuedKey)
 
 
+class HoldingAMoveKeyTests(RealTimeTest):
+    def test_you_are_drawn_on_every_frame_while_walking(self):
+        """Holding a direction: every step after the first comes from a queued key. You're on the map in every
+        frame drawn, never missing from it for a frame (which made your sprite flicker)."""
+        here = standInOpenFloor(self.game, facing=LEFT)
+        for spot in range(here - 6, here):
+            self.game.grid[spot] = [0, 1]
+        moveKey = self.game.settings.hotkeys["move_left"]
+        missingFrames = []
+        game = self.game
+
+        class Clock:
+            frames = 0
+
+            def tick(self, fps):
+                self.frames += 1
+                if self.frames % 6 == 1:  # the held key repeating
+                    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=moveKey, mod=0))
+                if self.frames >= 60:
+                    game.running = False
+                return SECOND // 60
+
+        realDraw = game.draw
+
+        def draw(*args, **kwargs):
+            if game.grid[game.playerPositionFlat][0] != 1:
+                missingFrames.append(game.playerPositionFlat)
+            realDraw(*args, **kwargs)
+
+        game.clock = Clock()
+        game.keysHeld.add(moveKey)  # (held down)
+        with mock.patch.object(game, "draw", side_effect=draw):
+            game.RunGame()
+        self.assertLess(game.playerPositionFlat, here - 2, "you walked")
+        self.assertEqual(missingFrames, [])
+
+
 class CraftingTests(RealTimeTest):
     def startCraft(self):
         recipe = recipes.RECIPES_BY_ID["rope"]
