@@ -127,6 +127,7 @@ DOOR_SHADE_MOST = 0.45  # doors are never forgotten: they take the same falloff,
 WALL_DENSITIES = [round(0.15 + 0.05 * step, 2) for step in range(13)]
 INVENTORY_ROWS = 2  # rows the Inventory window shows; a Backpack's row is reached by arrowing down (it scrolls)
 EQUIP_ACTIONS = 1       # actions to put one item on or take one off (a swap is both); faster with more speed
+CRAFT_TURN_MS = 1000    # how long one crafting turn takes (a recipe's turns are counted in these)
 CRAFT_MORE = 5       # Shift+Enter crafts up to this many in a row
 # A Glowrock set on the floor lights the tiles around it, fading out to GLOW_RADIUS tiles away. Brightness is 0..1
 # (1 is the middle of your own light): GLOW_BRIGHTNESS on the rock's tile, a third less beside it, nothing at the edge. Your
@@ -1367,7 +1368,7 @@ class gameManager():
         if recipe.kind not in ("material", "item", "potion"):
             times = 1
         self.crafting = {"recipe": recipe, "times": times, "done": 0, "turn": 0,
-                         "health": self.player.getCurrentHealth()}
+                         "health": self.player.getCurrentHealth(), "next": self.gameTime + CRAFT_TURN_MS}
         self.craftMessage = ""
 
     def stopCrafting(self, message):
@@ -1426,8 +1427,8 @@ class gameManager():
         self.change = True
 
     def stepCrafting(self):
-        """Each world turn while crafting (worldTick): a turn of work on it. Getting hurt stops the craft.
-        Materials are only spent when an item finishes."""
+        """Each world turn while crafting (worldTick): getting hurt stops the craft, and every CRAFT_TURN_MS a turn of
+        work on it is done. Materials are only spent when an item finishes."""
         craft = self.crafting
         if craft is None:
             return
@@ -1438,6 +1439,9 @@ class gameManager():
         if self.player.getCurrentHealth() < healthBefore:
             self.stopCrafting(f"You were hit! {recipe.name} wasn't finished")
             return
+        if self.gameTime < craft.setdefault("next", self.gameTime):
+            return
+        craft["next"] += CRAFT_TURN_MS
         craft["turn"] += 1
         if craft["turn"] < recipe.turns:
             return

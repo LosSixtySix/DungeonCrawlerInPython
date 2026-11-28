@@ -357,14 +357,28 @@ class CraftingTests(RealTimeTest):
         recipe = recipes.RECIPES_BY_ID["rope"]
         self.game.player.addMaterial("fibrous_cloth", recipes.ROPE_CLOTH)
         self.game.crafting = {"recipe": recipe, "times": 1, "done": 0, "turn": 0,
-                              "health": self.game.player.getCurrentHealth()}
+                              "health": self.game.player.getCurrentHealth(),
+                              "next": self.game.gameTime + gamemanager.CRAFT_TURN_MS}
         return recipe
 
-    def test_crafting_works_a_turn_every_world_turn(self):
+    def test_a_crafting_turn_takes_a_second(self):
+        self.assertEqual(gamemanager.CRAFT_TURN_MS, SECOND)
         recipe = self.startCraft()
-        realtime.advance(self.game, recipe.turns * realtime.ACTION_MS)
+        realtime.advance(self.game, recipe.turns * SECOND - realtime.ACTION_MS)
+        self.assertIsNotNone(self.game.crafting, "not done yet")
+        realtime.advance(self.game, realtime.ACTION_MS)
         self.assertIsNone(self.game.crafting)
         self.assertEqual(self.game.player.materials.get("rope"), 1)
+
+    def test_a_longer_recipe_takes_a_second_a_turn(self):
+        recipe = recipes.RECIPES_BY_ID["stone_pick"]  # (2 turns)
+        self.game.crafting = {"recipe": recipe, "times": 1, "done": 0, "turn": 0,
+                              "health": self.game.player.getCurrentHealth(),
+                              "next": self.game.gameTime + gamemanager.CRAFT_TURN_MS}
+        realtime.advance(self.game, SECOND)
+        self.assertEqual(self.game.crafting["turn"], 1)
+        realtime.advance(self.game, SECOND - realtime.ACTION_MS)
+        self.assertEqual(self.game.crafting["turn"], 1, "the second turn isn't done yet")
 
     def test_getting_hurt_stops_the_craft(self):
         self.startCraft()
