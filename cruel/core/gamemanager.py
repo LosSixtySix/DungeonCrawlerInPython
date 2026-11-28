@@ -437,6 +437,7 @@ class gameManager():
         self.enemyMove = False
         self.queuedKey = None  # a key pressed before your last action was done: it happens once you're ready (realtime.py)
         self.queuedFromHolding = False  # that key came from holding it down: letting go drops it
+        self.queuedWhileAiming = False  # it was pressed while aiming a throw (it throws): it only plays if you still are
 
         self.swap = None  # an equipment swap waiting for Enter (see startSwap)
         self.inventoryScroll = 0  # the Inventory window's top row (see scrollInventory)
@@ -570,22 +571,51 @@ class gameManager():
                 self.autoPlay = None
                 self.console.write("good", "Stopped: your turn again")
             return
-        if self.throwing is not None:  # aiming a throw: arrows move the target, Enter throws, Esc puts it away
-            return self.onThrowKey(event.key)
-        if event.key != pygame.K_ESCAPE and not realtime.playerReady(self):
+        aiming = self.throwing is not None
+        if not realtime.playerReady(self) and self.spendsAction(event, aiming):
             self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
             self.queuedFromHolding = repeat
+            self.queuedWhileAiming = aiming
             return
+        if aiming:  # aiming a throw: arrows move the target, Enter throws, Esc puts it away
+            return self.onThrowKey(event.key)
         self.onPlayKey(event)
+
+    def spendsAction(self, event, aiming):
+        """Would this key spend an action (so it has to wait while you're busy with the last one)? Moving on the
+        map, interacting, Wait, Enter (doors, using and equipping items), dropping a glowrock and throwing do.
+        Everything else (Tab, the window hotkeys, moving through a window's list, turning, aiming, Esc) costs
+        nothing and happens at once, even mid-action."""
+        enter = event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+        if aiming:
+            return enter or (self.throwing == PITCH_BOLT and self.isAction(event.key, "pitch_bolt"))
+        if self.isAction(event.key, "cycle") or (self.cycleHeld and self.direction(event.key) is not None):
+            return False
+        if any(windowId not in OPENED_BY_INTERACT and self.isAction(event.key, WINDOW_HOTKEY[windowId])
+               for windowId in WINDOW_ORDER):
+            return False
+        if enter:
+            dropping = event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT) and self.focus in ("inventory", "equipment")
+            return not dropping and self.focus not in ("crafting", "shop")
+        if self.isAction(event.key, "interact"):
+            return not (self.focus == "shop" and "shop" in self.openWindows)  # (buying and selling are free)
+        if self.direction(event.key) is not None:
+            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS)  # (only a step on the map)
+        return self.isAction(event.key, "wait") or self.isAction(event.key, "drop_glowrock")
 
     def playQueuedKey(self):
         """A key pressed while you were still busy happens now that you're ready (unless you've stopped playing
-        meanwhile: paused, crafting, aiming a throw)."""
+        meanwhile: paused or crafting, or started or stopped aiming a throw)."""
         if self.queuedKey is None or not realtime.playerReady(self):
             return
         event, self.queuedKey = self.queuedKey, None
-        if self.pausePage is None and self.crafting is None and self.throwing is None and not self.console.open:
-            self.change = True
+        aiming = self.throwing is not None
+        if self.pausePage is not None or self.crafting is not None or self.console.open or aiming != self.queuedWhileAiming:
+            return
+        self.change = True
+        if aiming:
+            self.onThrowKey(event.key)
+        else:
             self.onPlayKey(event)
 
     def onPlayKey(self, event):

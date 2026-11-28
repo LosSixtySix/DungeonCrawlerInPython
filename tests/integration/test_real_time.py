@@ -144,6 +144,72 @@ class PlayerClockTests(RealTimeTest):
         self.assertIsNone(self.game.queuedKey)
 
 
+class FreeKeysTests(RealTimeTest):
+    """Keys that cost nothing happen at once, even while you're busy with an action. Only keys that spend an action
+    wait."""
+
+    def setUp(self):
+        super().setUp()
+        self.here = standInOpenFloor(self.game, facing=LEFT)
+        self.game.spendActions(1)  # (busy: you just stepped)
+
+    def test_tapping_tab_while_busy_switches_windows_and_does_not_stick(self):
+        self.game.openWindow("inventory")
+        self.game.focus = "map"
+        keyDown(self.game, self.game.settings.hotkeys["cycle"])
+        self.assertEqual(self.game.focus, "inventory", "at once")
+        self.assertFalse(self.game.cycleHeld, "let go: Tab isn't stuck down")
+        self.game.focus = "map"
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.playQueuedKey()
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        self.assertEqual(self.game.playerPositionFlat, self.here - 1, "the next direction moves you")
+
+    def test_a_window_hotkey_opens_at_once_and_keeps_your_held_step(self):
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        keyDown(self.game, self.game.settings.hotkeys["inventory"])
+        self.assertIn("inventory", self.game.openWindows)
+        self.game.focus = "map"
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.playQueuedKey()
+        self.assertEqual(self.game.playerPositionFlat, self.here - 1, "the step still happens")
+
+    def test_moving_through_a_window_list_is_at_once(self):
+        with mock.patch.object(self.game, "moveSelection") as moveSelection:
+            self.game.focus = "inventory"
+            keyDown(self.game, self.game.settings.hotkeys["move_down"])
+        moveSelection.assert_called_once()
+        self.assertIsNone(self.game.queuedKey)
+
+    def test_turning_in_place_is_at_once(self):
+        self.game.rotate = True
+        keyDown(self.game, self.game.settings.hotkeys["move_up"])
+        self.assertIsNone(self.game.queuedKey)
+        self.assertEqual(self.game.playerPositionFlat, self.here)
+
+    def test_stepping_interacting_and_waiting_wait_for_you(self):
+        for action in ("move_left", "interact", "wait"):
+            with self.subTest(action):
+                self.game.queuedKey = None
+                keyDown(self.game, self.game.settings.hotkeys[action])
+                self.assertIsNotNone(self.game.queuedKey)
+
+    def test_a_throw_waits_for_you_but_aiming_does_not(self):
+        enter = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0)
+        aimLeft = pygame.event.Event(pygame.KEYDOWN, key=self.game.settings.hotkeys["move_left"], mod=0)
+        self.assertTrue(self.game.spendsAction(enter, aiming=True))
+        self.assertFalse(self.game.spendsAction(aimLeft, aiming=True))
+
+    def test_a_held_throw_is_dropped_if_you_stopped_aiming(self):
+        self.game.queuedKey = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0)
+        self.game.queuedWhileAiming = True
+        realtime.advance(self.game, realtime.ACTION_MS)
+        with mock.patch.object(self.game, "onPlayKey") as onPlayKey:
+            self.game.playQueuedKey()
+        onPlayKey.assert_not_called()
+        self.assertIsNone(self.game.queuedKey)
+
+
 class HoldingAMoveKeyTests(RealTimeTest):
     def test_you_are_drawn_on_every_frame_while_walking(self):
         """Holding a direction: every step after the first comes from a queued key. You're on the map in every
