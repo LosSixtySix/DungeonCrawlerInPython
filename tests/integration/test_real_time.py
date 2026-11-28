@@ -10,12 +10,15 @@ from unittest import mock
 
 import pygame
 
-from cruel.core import realtime
+from cruel.core import gamemanager, realtime
 from cruel.entities import enemies
 from cruel.inventory import recipes, relics
+from cruel.world import wall
 from tests.helpers.gamemanager import LEFT, keyDown, standInOpenFloor
 from tests.support import newGame, openTile
 
+FLOOR = 0
+WALL = 2
 ENEMY = 5
 SECOND = 1000
 
@@ -211,16 +214,20 @@ class FreeKeysTests(RealTimeTest):
 
 
 class HoldingInteractTests(RealTimeTest):
-    """Holding interact keeps using what you face, once each time you're ready. Pressing a direction while holding
-    it turns you to use it on that tile instead, without letting go."""
+    """Holding interact keeps swinging at what you face, once each time you're ready. You can walk and turn while
+    holding it: it skips what isn't worth a swing and picks up again at the next wall or enemy."""
 
     def setUp(self):
         super().setUp()
         self.here = standInOpenFloor(self.game, facing=LEFT)
+        self.putWall(self.here - 1)
         self.interactKey = self.game.settings.hotkeys["interact"]
         self.swings = []  # the tile each swing was at
         self.game.onInteract = lambda forceAttack=False: (self.swings.append(self.game.PlayerLookPosition),
                                                           setattr(self.game, "enemyMove", True))
+
+    def putWall(self, spot):
+        self.game.grid[spot] = [WALL, 1, wall.StoneWall()]
 
     def frame(self):
         """One frame of the game's loop: a held key used again, your action spent, time passing."""
@@ -231,21 +238,28 @@ class HoldingInteractTests(RealTimeTest):
             self.game.enemyMove = False
         realtime.advance(self.game, SECOND // 60)
 
-    def holdInteract(self):
-        self.game.onKeyDown(pygame.event.Event(pygame.KEYDOWN, key=self.interactKey, mod=0))
+    def frames(self, count):
+        for _ in range(count):
+            self.frame()
+
+    def holdInteract(self, modifierKeys=0):
+        self.game.onKeyDown(pygame.event.Event(pygame.KEYDOWN, key=self.interactKey, mod=modifierKeys))
+
+    def step(self, action):
+        """Press a direction (and let go), then let the step happen."""
+        keyDown(self.game, self.game.settings.hotkeys[action])
+        self.frames(20)
 
     def test_holding_it_swings_each_time_you_are_ready(self):
         self.holdInteract()
-        for _ in range(60):  # a second
-            self.frame()
+        self.frames(60)  # a second
         self.assertEqual(len(self.swings), 4)
 
     def test_letting_go_stops_it(self):
         self.holdInteract()
         self.frame()
         self.game.onKeyUp(pygame.event.Event(pygame.KEYUP, key=self.interactKey, mod=0))
-        for _ in range(60):
-            self.frame()
+        self.frames(60)
         self.assertEqual(len(self.swings), 1)
 
     def test_the_keyboards_own_repeats_add_no_extra_swings(self):
@@ -256,18 +270,44 @@ class HoldingInteractTests(RealTimeTest):
             self.frame()
         self.assertEqual(len(self.swings), 4)
 
-    def test_a_direction_while_holding_it_turns_you_onto_the_new_tile(self):
+    def test_you_can_walk_while_holding_it_and_it_picks_up_at_the_next_wall(self):
+        below = self.here + self.game.rowLength
+        self.game.grid[below] = [FLOOR, 1]
+        self.putWall(below + self.game.rowLength)
         self.holdInteract()
         self.frame()
-        keyDown(self.game, self.game.settings.hotkeys["move_up"])
-        self.assertEqual(self.game.playerPositionFlat, self.here, "you turn, you don't step")
-        for _ in range(20):
-            self.frame()
-        above = self.here - self.game.rowLength
-        self.assertEqual(self.swings[0], self.here - 1)
-        self.assertEqual(self.swings[-1], above, "the next swing is at the tile you turned to")
+        self.step("move_down")  # turn to face down
+        self.step("move_down")  # and step down, still holding it
+        self.assertEqual(self.game.playerPositionFlat, below, "you walked")
+        swingsBefore = len(self.swings)
+        self.frames(40)
+        self.assertGreater(len(self.swings), swingsBefore)
+        self.assertEqual(self.swings[-1], below + self.game.rowLength, "swinging at the wall you now face")
+
+    def test_held_it_skips_bare_floor_so_walking_is_not_slowed(self):
+        self.game.grid[self.here - 1] = [FLOOR, 1]
+        self.holdInteract()
+        swingsAfterPress = len(self.swings)  # (the first press is used, whatever you face)
+        self.frames(60)
+        self.assertEqual(len(self.swings), swingsAfterPress)
+
+    def test_held_it_does_not_keep_reopening_a_shop(self):
+        trader = mock.Mock()
+        self.game.grid[self.here - 1] = [ENEMY, 1, trader]
+        with mock.patch.object(gamemanager.cityshops, "isTrader", return_value=True):
+            self.holdInteract()
+            self.frames(60)
+        self.assertEqual(len(self.swings), 1, "only the press itself")
+
+    def test_held_ctrl_keeps_digging_the_floor(self):
+        self.game.grid[self.here - 1] = [FLOOR, 1]
+        with mock.patch.object(self.game, "interactHere", side_effect=lambda: setattr(self.game, "enemyMove", True)) as dig:
+            self.holdInteract(pygame.KMOD_LCTRL)
+            self.frames(60)
+        self.assertEqual(dig.call_count, 4)
 
     def test_without_holding_it_a_direction_still_steps(self):
+        self.game.grid[self.here - 1] = [FLOOR, 1]
         keyDown(self.game, self.interactKey)
         self.frame()
         realtime.advance(self.game, realtime.ACTION_MS)

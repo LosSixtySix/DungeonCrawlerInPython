@@ -604,8 +604,8 @@ class gameManager():
             return not dropping and self.focus not in ("crafting", "shop")
         if self.isAction(event.key, "interact"):
             return not (self.focus == "shop" and "shop" in self.openWindows)  # (buying and selling are free)
-        if self.direction(event.key) is not None:  # (only a step on the map; holding interact, it's a turn)
-            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS or self.holdingInteract())
+        if self.direction(event.key) is not None:
+            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS)  # (only a step on the map)
         return self.isAction(event.key, "wait") or self.isAction(event.key, "drop_glowrock")
 
     def playQueuedKey(self):
@@ -628,15 +628,37 @@ class gameManager():
         return self.heldInteract is not None and self.heldInteract.key in self.keysHeld
 
     def repeatHeldInteract(self):
-        """Holding interact keeps using whatever you face, once each time you're ready (digging, attacking...).
-        Turn while holding it and the next use is on the tile you now face, without letting go."""
+        """Holding interact keeps swinging at what you face, once each time you're ready. You can walk and turn
+        while holding it: it skips whatever isn't worth a swing (worthHolding) and picks up again at the next wall
+        or enemy you face."""
         if not self.holdingInteract() or self.queuedKey is not None or self.enemyMove or not realtime.playerReady(self):
             return
         if self.pausePage is not None or self.crafting is not None or self.throwing is not None or self.console.open:
             return
-        self.setLookPosition()  # (you may have just turned)
+        self.setLookPosition()  # (you may have just turned or stepped)
+        if not self.worthHolding():
+            return
         self.change = True
         self.onPlayKey(self.heldInteract)
+
+    def worthHolding(self):
+        """Is what you face worth another swing of a held interact? Walls, enemies, plants and goblin camp pieces
+        (and with Ctrl, floor to dig or a plant you're stuck in). Not bare floor, shops, followers, chests or holes:
+        those would waste your time or pop up again and again (a fresh press still uses them)."""
+        if self.focus in ("shop", "attack"):
+            return False  # (there, interact buys or picks who to hit)
+        look = self.PlayerLookPosition
+        if self.heldInteract.mod & pygame.KMOD_CTRL:
+            return self.stuckIn() is not None or digging.canDig(self, look)
+        tile = self.grid.get(look)
+        if tile is None:
+            return False
+        if tile[0] == 5:
+            if len(occupancy.unitsAt(self, look)) > 1:
+                return False  # (two on the space: it asks which to hit)
+            forced = self.heldInteract.mod & pygame.KMOD_SHIFT
+            return forced or not (followers.isFollower(tile[2]) or cityshops.isTrader(tile[2]))
+        return tile[0] in (2, 8, expansion.CAMP)
 
     def onPlayKey(self, event):
         """A key while playing: windows, moving, interacting, waiting..."""
@@ -1818,8 +1840,6 @@ class gameManager():
             self.player.playerDirection = newDirection
         elif self.focus in LIST_WINDOWS:
             self.moveSelection(dx, dy)
-        elif self.holdingInteract():  # holding interact: turn to use it on the next tile instead of stepping
-            self.player.playerDirection = newDirection
         else:
             self.player.playerDirection = newDirection
             if dx and not self.sameRow(self.playerPositionFlat, self.playerPositionFlat + dx):
