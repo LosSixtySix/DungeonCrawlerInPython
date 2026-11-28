@@ -18,8 +18,8 @@ it is, and when the first unit leaves, the second takes its place on the grid (p
 a space, as the second unit if one is already there. allUnits lists every unit on the floor, second ones too.
 
 Fighting: an enemy hitting a space with two units on it hits the one with the lowest HP (victimAt; a tie goes either
-way, at random). Area damage (fire, magic, a bomb) reaches every unit in the area (unitsInArea). You choose which to
-hit (gameManager's "attack" window).
+way, at random). Area damage (fire, magic, a bomb) reaches every unit in the area (unitsInArea). You,
+swinging at a space with two on it, hit either one, evenly; so does an arrow landing on it (ranged.whoIsAt).
 """
 
 import random

@@ -95,15 +95,14 @@ POUCH_FULL_MESSAGES = 3  # how many times "pouch full" shows for one material be
 SAVE_VERSION = 2  # 2: the map now fills the whole screen, so saves from the old smaller map can't load
 
 # Windows, in the order Tab cycles through them (after the "map" stop)
-WINDOW_ORDER = ["character", "room", "equipment", "inventory", "materials", "crafting", "levelup", "items", "loot", "shop", "attack"]
+WINDOW_ORDER = ["character", "room", "equipment", "inventory", "materials", "crafting", "levelup", "items", "loot", "shop"]
 WINDOW_TITLES = {"character": "Character", "room": "Room", "equipment": "Equipment", "materials": "Pouch", "loot": "Loot Table",
                  "inventory": "Inventory", "levelup": "Level Up", "items": "Items Here", "crafting": "Crafting",
-                 "shop": "The Gray Peddler", "attack": "Attack which?"}
+                 "shop": "The Gray Peddler"}
 WINDOW_HOTKEY = {"character": "character", "room": "room", "equipment": "equipment", "materials": "materials", "loot": "loot_table",
-                 "inventory": "inventory", "levelup": "level_up", "items": "interact", "crafting": "crafting", "shop": "interact",
-                 "attack": "interact"}
-LIST_WINDOWS = {"equipment", "inventory", "levelup", "items", "loot", "crafting", "shop", "attack"}  # windows that take arrows/Enter when focused
-OPENED_BY_INTERACT = ("items", "shop", "attack")  # windows the interact key opens on what you face, not with a hotkey of their own
+                 "inventory": "inventory", "levelup": "level_up", "items": "interact", "crafting": "crafting", "shop": "interact"}
+LIST_WINDOWS = {"equipment", "inventory", "levelup", "items", "loot", "crafting", "shop"}  # windows that take arrows/Enter when focused
+OPENED_BY_INTERACT = ("items", "shop")  # windows the interact key opens on what you face, not with a hotkey of their own
 SHOP_TABS = ["Buy", "Sell"]
 
 PAUSE_ROWS = [("toggle", "Save on Exit"), ("toggle", "Generate Room"), ("toggle", "Mini HUD"),
@@ -645,8 +644,8 @@ class gameManager():
         """Is what you face worth another swing of a held interact? Walls, enemies, plants and goblin camp pieces
         (and with Ctrl, floor to dig or a plant you're stuck in). Not bare floor, shops, followers, chests or holes:
         those would waste your time or pop up again and again (a fresh press still uses them)."""
-        if self.focus in ("shop", "attack"):
-            return False  # (there, interact buys or picks who to hit)
+        if self.focus == "shop":
+            return False  # (there, interact buys)
         look = self.PlayerLookPosition
         if self.heldInteract.mod & pygame.KMOD_CTRL:
             return self.stuckIn() is not None or digging.canDig(self, look)
@@ -654,8 +653,6 @@ class gameManager():
         if tile is None:
             return False
         if tile[0] == 5:
-            if len(occupancy.unitsAt(self, look)) > 1:
-                return False  # (two on the space: it asks which to hit)
             forced = self.heldInteract.mod & pygame.KMOD_SHIFT
             return forced or not (followers.isFollower(tile[2]) or cityshops.isTrader(tile[2]))
         return tile[0] in (2, 8, expansion.CAMP)
@@ -689,8 +686,6 @@ class gameManager():
                 return self.shopEnter(everything=bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)))
             return self.onEnter()
         if self.isAction(event.key, "interact"):
-            if self.focus == "attack" and "attack" in self.openWindows:  # interact again hits the one marked
-                return self.onWindowEnter("attack")
             if self.focus == "shop" and "shop" in self.openWindows:
                 # in a shop, interact buys or sells (Ctrl + interact sells every whole lot of a material)
                 return self.shopEnter(everything=bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)))
@@ -984,8 +979,7 @@ class gameManager():
             self.windowSel["equipment"] = keys.index(slots[max(0, min(len(slots) - 1, at + dy))])
             return
         count = {"equipment": len(self.player.equipment), "levelup": len(self.player.attributes),
-                 "items": len(self.roomItems) if self.roomItems else 0,
-                 "attack": len((getattr(self, "attackChoice", None) or {}).get("units", []))}[self.focus]
+                 "items": len(self.roomItems) if self.roomItems else 0}[self.focus]
         self.windowSel[self.focus] = max(0, min(count - 1, self.windowSel[self.focus] + dy))
 
     def onWindowEnter(self, windowId):
@@ -1039,8 +1033,6 @@ class gameManager():
             self.startCrafting(1)
         elif windowId == "shop":
             self.shopEnter()
-        elif windowId == "attack":
-            self.attackChosen(index)
 
     # ---------------------------------------------------------------- dropping
     # Ctrl+Enter (or Alt+Enter) on an item in the Inventory or Equipment window drops it in a pile at your feet
@@ -1903,12 +1895,8 @@ class gameManager():
         elif tile[0] == 5 and cityshops.isTrader(tile[2]) and not forceAttack:  # the Gray Peddler or a city merchant: its shop
             self.openShop(target)
             return
-        elif tile[0] == 5 and len(occupancy.unitsAt(self, target)) > 1:  # two on the space: you choose which to hit
-            self.attackChoice = {"spot": target, "units": occupancy.unitsAt(self, target)}
-            self.openWindow("attack")
-            return  # (choosing takes no turn)
-        elif tile[0] == 5:  # enemy
-            self.attackUnit(target, tile[2])
+        elif tile[0] == 5:  # an enemy (two on the space: you hit either one, evenly)
+            self.attackUnit(target, rand.choice(occupancy.unitsAt(self, target)))
         elif tile[0] in (3, 9):  # a chest or an item pile
             if self.roomItems is not None:
                 self.openWindow("items")
@@ -1945,19 +1933,6 @@ class gameManager():
                 return
         if dealt > 0 and self.player.hasEffect("molten"):  # the Molten Blade
             self.fireEnemy(target, relics.MOLTEN_FIRE, igniteChance=relics.MOLTEN_IGNITE_CHANCE, byPlayer=True, unit=enemy)
-
-    def attackChosen(self, index):
-        """In the Attack which? window, you picked one (index) of the two on the space: you hit it (if it's still
-        there), and the window closes."""
-        choice = getattr(self, "attackChoice", None)
-        self.closeWindow("attack")
-        self.attackChoice = None
-        if not choice or index >= len(choice["units"]):
-            return
-        enemy = choice["units"][index]
-        if enemy in occupancy.unitsAt(self, choice["spot"]):
-            self.attackUnit(choice["spot"], enemy)
-            self.enemyMove = True
 
     # ------------------------------------------------------------------ loot
 
@@ -4866,8 +4841,6 @@ class gameManager():
                 spec["preview"] = self.levelUpPreview(names[min(self.windowSel["levelup"], len(names) - 1)])
         elif windowId == "items":
             spec["rows"] = [(f"Slot {i + 1}", item.name) for i, item in enumerate(self.roomItems or [])]
-        elif windowId == "attack":
-            spec["rows"] = [(unit.name, "") for unit in (getattr(self, "attackChoice", None) or {}).get("units", [])]
         elif windowId == "materials":
             spec["kind"] = "sections"
             sections = [{"title": None, "rows": [("Gold", self.player.gold, (226, 181, 68))], "note": "Gold also pays for leveling up"}]

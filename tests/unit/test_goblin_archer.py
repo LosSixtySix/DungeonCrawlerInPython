@@ -13,7 +13,7 @@ class StatTests(unittest.TestCase):
         self.assertEqual((archer.hp, archer.ac, archer.speed, archer.damage, archer.wallDamage, archer.gold),
                          (4, 9, 1, 1, 1, 7))
         self.assertEqual((archer.arrowDamage, archer.range, archer.keepAway, archer.visionRange), (2, 5, 2, 6))
-        self.assertEqual((archer.strayChance, archer.lineShare), (20, 20))
+        self.assertEqual(archer.strayChance, 20)
 
     def test_it_is_a_small_ranged_goblin_that_can_dig(self):
         archer = enemies.GoblinArcher()
@@ -41,11 +41,19 @@ class SpawnTests(unittest.TestCase):
 
 
 class TargetShareTests(unittest.TestCase):
-    """Out of 100: 20 stray, 20 taken by each unit on the line, the rest for the target."""
+    """Out of 100: 20 stray, each space on the line takes its chance (by size), the rest for the target."""
 
-    def test_the_target_share_falls_a_fifth_for_each_unit_on_the_line(self):
+    def test_a_unit_on_the_line_takes_a_chance_by_its_size(self):
+        self.assertEqual(ranged.LINE_CHANCE, {"small": 10, "medium": 20, "large": 40})
+        self.assertEqual(ranged.lineChance(enemies.Goblin()), 10)
+        self.assertEqual(ranged.lineChance(enemies.GoblinChief()), 20)
+        self.assertEqual(ranged.lineChance("player"), 20)
+        self.assertEqual(ranged.lineChance(enemies.FireGiant()), 40)
+
+    def test_the_target_gets_what_the_line_leaves(self):
         archer = enemies.GoblinArcher()
-        self.assertEqual([ranged.targetShare(archer, units) for units in range(5)], [80, 60, 40, 20, 0])
+        self.assertEqual(ranged.targetShare(archer, []), 80)
+        self.assertEqual(ranged.targetShare(archer, [(1, 10), (2, 20), (3, 40)]), 10)
 
 
 if __name__ == "__main__":

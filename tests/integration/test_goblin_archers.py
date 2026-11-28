@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from cruel.entities import enemies
-from cruel.world import expansion, organizers, ranged
+from cruel.world import expansion, occupancy, organizers, ranged
 from tests.helpers.gamemanager import ENEMY, FLOOR, RIGHT, WALL, clearAround, newGame, standInOpenFloor
 
 
@@ -54,25 +54,46 @@ class ShotRuleTests(ArcherTest):
         self.assertEqual(sorted(choice.call_args[0][0]), sorted(self.game.eightAround(self.here)))
         self.assertEqual(len(choice.call_args[0][0]), 8)
 
-    def test_a_goblin_on_the_line_takes_a_fifth_from_the_target(self):
+    def test_a_small_goblin_on_the_line_takes_a_tenth(self):
         self.putUnit(self.lineSpot(2), enemies.Goblin())
         self.assertEqual(self.roll(20), ("line", self.lineSpot(2)))
+        self.assertEqual(self.roll(29.9), ("line", self.lineSpot(2)))
+        self.assertEqual(self.roll(30), ("target", self.here))
+
+    def test_a_medium_unit_takes_a_fifth(self):
+        self.putUnit(self.lineSpot(2), enemies.GoblinChief())
         self.assertEqual(self.roll(39.9), ("line", self.lineSpot(2)))
         self.assertEqual(self.roll(40), ("target", self.here))
+
+    def test_a_fire_giant_takes_two_fifths_once_however_many_spaces_it_covers(self):
+        giant = enemies.FireGiant()
+        self.game.putGiant(self.game.grid, self.lineSpot(1), giant)  # (2 wide: spots 1 and 2 of the line)
+        self.game.EnemyPositions.add(self.lineSpot(1))
+        self.assertEqual(self.roll(59.9), ("line", self.lineSpot(1)))
+        self.assertEqual(self.roll(60), ("target", self.here))
+
+    def test_two_small_units_on_one_space_split_its_chance(self):
+        first = self.putUnit(self.lineSpot(2), enemies.Goblin())
+        second = enemies.DireRat()
+        occupancy.sharedTiles(self.game)[self.lineSpot(2)] = second
+        self.assertEqual(self.roll(29.9), ("line", self.lineSpot(2)))
+        self.assertEqual(self.roll(30), ("target", self.here), "one small's chance for the space, not two")
+        hit = {id(ranged.whoIsAt(self.game, self.lineSpot(2))) for _ in range(40)}
+        self.assertEqual(hit, {id(first), id(second)}, "either one takes it, evenly")
 
     def test_units_on_the_line_are_hit_nearest_first(self):
         self.putUnit(self.lineSpot(3), enemies.Goblin())
         self.putUnit(self.lineSpot(1), enemies.Goblin())
         self.assertEqual(self.roll(25), ("line", self.lineSpot(1)))
-        self.assertEqual(self.roll(45), ("line", self.lineSpot(3)))
-        self.assertEqual(self.roll(60), ("target", self.here))
+        self.assertEqual(self.roll(35), ("line", self.lineSpot(3)))
+        self.assertEqual(self.roll(40), ("target", self.here))
 
     def test_a_hostile_unit_on_the_line_counts_the_same_as_a_friend(self):
         faction = expansion.newFaction(self.game, "warpaint")
         stranger = self.putUnit(self.lineSpot(2), enemies.Goblin())
         expansion.setFaction(stranger, faction)
         self.assertTrue(expansion.hostile(self.archer, stranger))
-        self.assertEqual(self.roll(30), ("line", self.lineSpot(2)))
+        self.assertEqual(self.roll(25), ("line", self.lineSpot(2)))
 
     def test_you_on_the_line_can_be_hit_when_it_shoots_past_you(self):
         goblinSpot = self.here + 2
@@ -92,11 +113,11 @@ class CanShootTests(ArcherTest):
         self.putWall(self.lineSpot(2))
         self.assertFalse(ranged.canShoot(self.game, self.archerSpot, self.here, self.archer))
 
-    def test_through_three_units_but_not_four(self):
-        for step in (1, 2, 3):
-            self.putUnit(self.lineSpot(step), enemies.Goblin())
+    def test_not_once_the_line_leaves_nothing_for_the_target(self):
+        for step in (1, 2, 3):  # 3 medium units: 60 of the 80
+            self.putUnit(self.lineSpot(step), enemies.GoblinChief())
         self.assertTrue(ranged.canShoot(self.game, self.archerSpot, self.here, self.archer))
-        self.putUnit(self.lineSpot(4), enemies.Goblin())
+        self.putUnit(self.lineSpot(4), enemies.GoblinChief())
         self.assertFalse(ranged.canShoot(self.game, self.archerSpot, self.here, self.archer))
 
 

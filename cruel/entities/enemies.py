@@ -57,7 +57,7 @@ class GoblinArcher(Enemy):
         self.range = 5         # tiles it shoots
         self.keepAway = 2      # it steps back from you when you're this close
         self.strayChance = 20  # out of 100: an arrow strays onto a random neighbor of its target
-        self.lineShare = 20    # out of 100, for each unit on the line: the arrow hits that unit instead
+        # (a unit on the line takes the arrow by its size: ranged.LINE_CHANCE)
 
 
 class GoblinChief(Enemy):

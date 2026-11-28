@@ -4,9 +4,11 @@ Ranged enemies: the Goblin Archer (enemies.GoblinArcher). Plan: https://claude.a
   Shooting      it shoots a foe within its range when the straight line to it (gameManager.linePoints, the line
                 potions fly on) crosses no wall, station or sight-blocking plant (gameManager.blocksThrow).
   Each arrow    one roll out of 100. Below strayChance it strays onto a random one of the target's 8 neighbors and
-                hits whatever stands there (even behind a wall), or nothing. Then each unit on the line, friend or
-                foe and nearest first, takes lineShare. Whatever is left hits the target. When nothing is left for
-                the target (4 units on the line, with the Goblin Archer's numbers) it won't take the shot.
+                hits whatever stands there (even behind a wall), or nothing. Then each space on the line with
+                someone on it, friend or foe and nearest first, takes a chance by size (LINE_CHANCE: small 10,
+                medium 20, large 40; two on one space split their space's chance, its biggest unit's). Whatever is
+                left hits the target. When nothing is left for the target it won't take the shot.
+  Two on a space  wherever the arrow lands, if two units share the space it hits either one, evenly.
   The hit       arrowDamage, dodged and Warded like a melee hit. A unit on its own side that it hits doesn't turn
                 on it; anyone else fights back. The arrow flies on screen (gameManager.startArrow).
   Keeping away  a wild archer that sees you within keepAway tiles steps to an open tile farther from you, one it
@@ -19,6 +21,7 @@ from cruel.world import expansion
 from cruel.world import occupancy
 
 PLAYER_TILE, UNIT_TILE, FLOOR_TILE = 1, 5, 0
+LINE_CHANCE = {occupancy.SMALL: 10, occupancy.MEDIUM: 20, occupancy.LARGE: 40}  # out of 100: a unit on the line takes the arrow
 ENEMY_SIGHT_KIND = 5  # what enemies see through when they look (gameManager.rayCircleVision's selfNum)
 
 
@@ -43,32 +46,41 @@ def shotLine(gameManager, fromSpot, toSpot):
     return between
 
 
-def whoIsAt(gameManager, spot):
-    """"player", the unit standing on spot, or None."""
+def everyoneAt(gameManager, spot):
+    """Who's standing on spot: ["player"], the one or two units there, or []."""
     if spot == gameManager.playerPositionFlat:
-        return "player"
-    tile = gameManager.grid.get(spot)
-    if tile and tile[0] == UNIT_TILE and len(tile) > 2:
-        return tile[2]
-    return None
+        return ["player"]
+    return occupancy.unitsAt(gameManager, spot)
 
 
-def unitsOnLine(gameManager, between, shooter):
-    """(spot, "player" or unit) for everyone standing on the line, nearest first: each space once, and a big unit
-    covering several of them once."""
+def whoIsAt(gameManager, spot):
+    """Who an arrow landing on spot hits: "player", the unit there (either one, evenly, when two share it), or
+    None."""
+    standing = everyoneAt(gameManager, spot)
+    return rand.choice(standing) if standing else None
+
+
+def lineChance(standing):
+    """The chance out of 100 that this one ("player" or a unit) takes an arrow passing over it: by its size."""
+    return LINE_CHANCE[occupancy.MEDIUM if standing == "player" else occupancy.sizeOf(standing)]
+
+
+def spacesOnLine(gameManager, between, shooter):
+    """(spot, chance out of 100 that the arrow stops there) for each space on the line with someone on it, nearest
+    first. Two on a space split one chance: its biggest unit's. A big unit covering several spaces counts once."""
     found, seen = [], set()
     for spot in between:
-        standing = whoIsAt(gameManager, spot)
-        if standing is None or standing is shooter or id(standing) in seen:
+        standing = [one for one in everyoneAt(gameManager, spot) if one is not shooter and id(one) not in seen]
+        if not standing:
             continue
-        seen.add(id(standing))
-        found.append((spot, standing))
+        seen.update(id(one) for one in standing)
+        found.append((spot, max(lineChance(one) for one in standing)))
     return found
 
 
-def targetShare(shooter, unitsInLine):
-    """The chance out of 100 that an arrow hits its target past unitsInLine units."""
-    return 100 - shooter.strayChance - shooter.lineShare * unitsInLine
+def targetShare(shooter, spaces):
+    """The chance out of 100 that an arrow hits its target past these spaces on the line (spacesOnLine)."""
+    return 100 - shooter.strayChance - sum(chance for _, chance in spaces)
 
 
 def canShoot(gameManager, fromSpot, toSpot, shooter):
@@ -78,7 +90,7 @@ def canShoot(gameManager, fromSpot, toSpot, shooter):
     between = shotLine(gameManager, fromSpot, toSpot)
     if between is None:
         return False
-    return targetShare(shooter, len(unitsOnLine(gameManager, between, shooter))) > 0
+    return targetShare(shooter, spacesOnLine(gameManager, between, shooter)) > 0
 
 
 def rollShot(gameManager, fromSpot, toSpot, shooter, roll=None):
@@ -89,10 +101,10 @@ def rollShot(gameManager, fromSpot, toSpot, shooter, roll=None):
     if roll < shooter.strayChance:
         return "stray", rand.choice(gameManager.eightAround(toSpot))
     left = roll - shooter.strayChance
-    for spot, _ in unitsOnLine(gameManager, shotLine(gameManager, fromSpot, toSpot) or [], shooter):
-        if left < shooter.lineShare:
+    for spot, chance in spacesOnLine(gameManager, shotLine(gameManager, fromSpot, toSpot) or [], shooter):
+        if left < chance:
             return "line", spot
-        left -= shooter.lineShare
+        left -= chance
     return "target", toSpot
 
 
