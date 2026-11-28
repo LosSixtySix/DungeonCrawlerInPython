@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pygame
+
 from cruel.core import realtime
 from cruel.entities import enemies
 from cruel.inventory import recipes, relics
@@ -115,6 +117,21 @@ class PlayerClockTests(RealTimeTest):
         realtime.advance(self.game, realtime.ACTION_MS)
         self.game.playQueuedKey()
         self.assertEqual(self.game.playerPositionFlat, here - 1)
+
+    def test_letting_go_of_a_held_key_stops_it_at_once(self):
+        here = standInOpenFloor(self.game, facing=LEFT)
+        interact = self.game.settings.hotkeys["interact"]
+        held = pygame.event.Event(pygame.KEYDOWN, key=interact, mod=0)
+        self.game.spendActions(1)  # (busy with the last swing)
+        self.game.onKeyDown(held)
+        self.game.onKeyDown(held)  # the key repeating while held: queued for when you're ready
+        self.assertIsNotNone(self.game.queuedKey)
+        self.game.onKeyUp(pygame.event.Event(pygame.KEYUP, key=interact, mod=0))
+        self.assertIsNone(self.game.queuedKey, "no extra swing after you let go")
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.playQueuedKey()
+        self.assertEqual(self.game.playerPositionFlat, here - 1, "the step you pressed next comes straight after")
 
     def test_a_held_key_is_dropped_if_you_pause_meanwhile(self):
         here = standInOpenFloor(self.game, facing=LEFT)
