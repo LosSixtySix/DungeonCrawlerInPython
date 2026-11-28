@@ -31,8 +31,7 @@ class Enemy():
         self.look = None     # its faction's colors (sprites.EXPANSION_LOOKS)
         self.foe = None      # an enemy that hit it: it fights back (expansion.otherTurn)
         self.rally = None    # a bonfire it's marching to (wild goblins, expansion.stepCamp)
-        # speed: actions each turn; a fraction builds up, so 1.25 acts twice every fourth turn (gameManager.enemyActions)
-        self.actionPool = 0.0
+        # speed: how quickly it acts; one action takes realtime.ACTION_MS / speed (realtime.actionsDue)
         self.evasion = 0.0     # chance an attack on it is evaded (see gameManager.dodge)
         self.cleanDodge = CLEAN_DODGE_BASE  # chance an evaded attack misses entirely instead of doing half damage
 

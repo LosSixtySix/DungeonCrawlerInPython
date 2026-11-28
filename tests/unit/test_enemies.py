@@ -45,7 +45,6 @@ class EnemyStatTests(unittest.TestCase):
             self.assertIsNone(enemy.faction, enemy.name)
             self.assertIsNone(enemy.foe, enemy.name)
             self.assertEqual(enemy.materials, {}, enemy.name)
-            self.assertEqual(enemy.actionPool, 0.0, enemy.name)
             self.assertTrue(enemy.move, enemy.name)
 
     def test_enemy_names_are_unique(self):

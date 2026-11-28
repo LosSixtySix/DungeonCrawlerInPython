@@ -1,0 +1,153 @@
+"""Real time (realtime.py): the world runs on a clock. Every unit acts on its own clock (every 250 ms at speed 1,
+sooner when faster), the world takes a turn every 250 ms, and after each of your actions you're busy until it's done.
+A key pressed while you're busy happens as soon as you're ready.
+
+Integration tests."""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from cruel.core import realtime
+from cruel.entities import enemies
+from cruel.inventory import recipes, relics
+from tests.helpers.gamemanager import LEFT, keyDown, standInOpenFloor
+from tests.support import newGame, openTile
+
+ENEMY = 5
+SECOND = 1000
+
+
+class RealTimeTest(unittest.TestCase):
+    def setUp(self):
+        self.game = newGame()
+        self.game.EnemyPositions = set()
+        self.actions = {}  # unit -> how many times it acted
+
+    def putGoblin(self, speed=1):
+        goblin = enemies.Goblin()
+        goblin.speed = speed
+        spot = openTile(self.game)
+        self.game.grid[spot] = [ENEMY, 1, goblin]
+        self.game.EnemyPositions.add(spot)
+        return goblin
+
+    def countActions(self, milliseconds):
+        """Let milliseconds pass with every unit standing still, counting how often each one acts."""
+        def act(spot, unit, *contexts):
+            self.actions[unit] = self.actions.get(unit, 0) + 1
+            return spot, unit
+        with mock.patch.object(self.game, "enemyAct", side_effect=act):
+            realtime.advance(self.game, milliseconds)
+
+
+class UnitClockTests(RealTimeTest):
+    def test_a_speed_one_unit_acts_four_times_a_second(self):
+        goblin = self.putGoblin()
+        self.countActions(SECOND)
+        self.assertEqual(self.actions[goblin], 4)
+
+    def test_a_faster_unit_acts_more_often(self):
+        rat = self.putGoblin(speed=enemies.FAST)  # every 200 ms
+        self.countActions(SECOND)
+        self.assertEqual(self.actions[rat], 5)
+
+    def test_a_unit_with_no_speed_never_acts(self):
+        grub = self.putGoblin(speed=0)
+        self.countActions(SECOND)
+        self.assertNotIn(grub, self.actions)
+
+    def test_units_keep_their_own_pace_whatever_the_frames_are(self):
+        goblin = self.putGoblin()
+        for _ in range(60):  # a second of 60 fps frames
+            self.countActions(SECOND // 60)
+        self.countActions(SECOND - 60 * (SECOND // 60))
+        self.assertEqual(self.actions[goblin], 4)
+
+
+class WorldClockTests(RealTimeTest):
+    def test_the_world_takes_a_turn_every_quarter_second(self):
+        self.game.turnCount = 0
+        realtime.advance(self.game, SECOND)
+        self.assertEqual(self.game.turnCount, 4)
+
+    def test_time_runs_with_windows_open_but_stops_to_pause(self):
+        self.game.openWindow("inventory")
+        self.assertTrue(realtime.isRunning(self.game))
+        self.game.pausePage = "journal"
+        self.assertFalse(realtime.isRunning(self.game))
+        self.game.pausePage = None
+        self.game.console.open = True
+        self.assertFalse(realtime.isRunning(self.game))
+
+    def test_the_clock_is_saved_with_the_game(self):
+        realtime.advance(self.game, 1234)
+        self.game.spendActions(1)
+        saveFile = os.path.join(tempfile.mkdtemp(), "save.pkl")
+        self.game.saveGame(saveFile)
+        clock = (self.game.gameTime, self.game.nextStep, self.game.nextWorldTick, self.game.playerReadyAt)
+        realtime.start(self.game)
+        self.assertTrue(self.game.loadGame(saveFile))
+        self.assertEqual((self.game.gameTime, self.game.nextStep, self.game.nextWorldTick, self.game.playerReadyAt), clock)
+
+
+class PlayerClockTests(RealTimeTest):
+    def test_an_action_keeps_you_busy_for_a_quarter_second(self):
+        self.game.spendActions(1)
+        self.assertFalse(realtime.playerReady(self.game))
+        realtime.advance(self.game, realtime.ACTION_MS - 1)
+        self.assertFalse(realtime.playerReady(self.game))
+        realtime.advance(self.game, 1)
+        self.assertTrue(realtime.playerReady(self.game))
+
+    def test_more_speed_means_quicker_actions(self):
+        self.game.player.equipment["Gloves"] = relics.make("lightning_vambraces")
+        self.game.spendActions(1)
+        self.assertAlmostEqual(self.game.playerReadyAt - self.game.gameTime,
+                               realtime.ACTION_MS / self.game.player.getSpeed())
+        self.assertLess(self.game.playerReadyAt - self.game.gameTime, realtime.ACTION_MS)
+
+    def test_a_key_pressed_while_busy_happens_once_you_are_ready(self):
+        here = standInOpenFloor(self.game, facing=LEFT)
+        self.game.spendActions(1)
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        self.assertEqual(self.game.playerPositionFlat, here, "still busy")
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.playQueuedKey()
+        self.assertEqual(self.game.playerPositionFlat, here - 1)
+
+    def test_a_held_key_is_dropped_if_you_pause_meanwhile(self):
+        here = standInOpenFloor(self.game, facing=LEFT)
+        self.game.spendActions(1)
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.pausePage = "journal"
+        self.game.playQueuedKey()
+        self.assertEqual(self.game.playerPositionFlat, here)
+        self.assertIsNone(self.game.queuedKey)
+
+
+class CraftingTests(RealTimeTest):
+    def startCraft(self):
+        recipe = recipes.RECIPES_BY_ID["rope"]
+        self.game.player.addMaterial("fibrous_cloth", recipes.ROPE_CLOTH)
+        self.game.crafting = {"recipe": recipe, "times": 1, "done": 0, "turn": 0,
+                              "health": self.game.player.getCurrentHealth()}
+        return recipe
+
+    def test_crafting_works_a_turn_every_world_turn(self):
+        recipe = self.startCraft()
+        realtime.advance(self.game, recipe.turns * realtime.ACTION_MS)
+        self.assertIsNone(self.game.crafting)
+        self.assertEqual(self.game.player.materials.get("rope"), 1)
+
+    def test_getting_hurt_stops_the_craft(self):
+        self.startCraft()
+        self.game.player.damageTaken += 1
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.assertIsNone(self.game.crafting)
+        self.assertIsNone(self.game.player.materials.get("rope"))
+
+
+if __name__ == "__main__":
+    unittest.main()

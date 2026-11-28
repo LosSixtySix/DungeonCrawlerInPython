@@ -11,6 +11,7 @@ import math
 import os
 from cruel.core import paths
 from cruel.core import EventDispatcher
+from cruel.core import realtime
 from cruel.world import themes
 from cruel.core import attempts
 from cruel.world import events
@@ -127,7 +128,6 @@ DOOR_SHADE_MOST = 0.45  # doors are never forgotten: they take the same falloff,
 WALL_DENSITIES = [round(0.15 + 0.05 * step, 2) for step in range(13)]
 INVENTORY_ROWS = 2  # rows the Inventory window shows; a Backpack's row is reached by arrowing down (it scrolls)
 EQUIP_ACTIONS = 1       # actions to put one item on or take one off (a swap is both); faster with more speed
-CRAFT_TURN_MS = 150  # while crafting, one turn passes this often, so you can watch enemies move in
 CRAFT_MORE = 5       # Shift+Enter crafts up to this many in a row
 # A Glowrock set on the floor lights the tiles around it, fading out to GLOW_RADIUS tiles away. Brightness is 0..1
 # (1 is the middle of your own light): GLOW_BRIGHTNESS on the rock's tile, a third less beside it, nothing at the edge. Your
@@ -416,6 +416,7 @@ class gameManager():
         self.unsealedKills = 0         # Unsealed you killed on this floor (relics.SEALED_PATTERN_KILLS of them seals it)
         self.unsealedBanished = False  # you did: they all died and no more come on this floor
         self.worldTurn = 0             # every turn of the run, saved: the clock dead bodies rot by (bodies.py)
+        realtime.start(self)           # the run's clock: gameTime, when units, you and the world act next
 
         self.resetSession()
         self.messageBools["escapeMessage"] = True
@@ -434,6 +435,7 @@ class gameManager():
         self.sound.setCity(self.proportion == metropolis.METROPOLIS)  # (a run loaded in a city starts on its music)
         self.sound.playGameTheme()  # and the quiet in-game music comes in
         self.enemyMove = False
+        self.queuedKey = None  # a key pressed before your last action was done: it happens once you're ready (realtime.py)
 
         self.swap = None  # an equipment swap waiting for Enter (see startSwap)
         self.inventoryScroll = 0  # the Inventory window's top row (see scrollInventory)
@@ -569,7 +571,23 @@ class gameManager():
             return
         if self.throwing is not None:  # aiming a throw: arrows move the target, Enter throws, Esc puts it away
             return self.onThrowKey(event.key)
+        if event.key != pygame.K_ESCAPE and not realtime.playerReady(self):
+            self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
+            return
+        self.onPlayKey(event)
 
+    def playQueuedKey(self):
+        """A key pressed while you were still busy happens now that you're ready (unless you've stopped playing
+        meanwhile: paused, crafting, aiming a throw)."""
+        if self.queuedKey is None or not realtime.playerReady(self):
+            return
+        event, self.queuedKey = self.queuedKey, None
+        if self.pausePage is None and self.crafting is None and self.throwing is None and not self.console.open:
+            self.change = True
+            self.onPlayKey(event)
+
+    def onPlayKey(self, event):
+        """A key while playing: windows, moving, interacting, waiting..."""
         if event.key == pygame.K_ESCAPE:
             return self.onEscape()
         if self.isAction(event.key, "cycle"):
@@ -617,8 +635,7 @@ class gameManager():
             self.startPitchBolt()
 
     def waitTurn(self):
-        """The Wait hotkey (Space): you do nothing, and it spends your action like a step would, so the world
-        takes its turn."""
+        """The Wait hotkey (Space): you stand still for as long as a step would take."""
         self.enemyMove = True
 
     def onKeyUp(self, event):
@@ -1130,11 +1147,9 @@ class gameManager():
     # (the old one takes its place in the inventory), Esc cancels. Arrows only move between the slots it fits.
 
     def spendActions(self, actions):
-        """Spends your actions (moving, attacking, equipping...). Each time this turn's actions run out, the
-        world takes its turn. More speed (from DEX) now and then gives you an extra action before it does."""
-        for _ in range(actions):
-            if self.player.spendAction():
-                self.enemyTurn()
+        """Spends your actions (moving, attacking, equipping...): you can't act again until they're done. Each
+        takes realtime.ACTION_MS, less with more speed (from DEX)."""
+        self.playerReadyAt = self.gameTime + actions * realtime.cooldown(self.player.getSpeed())
         self.change = True
 
     def startSwap(self, inventoryIndex):
@@ -1284,7 +1299,7 @@ class gameManager():
         if recipe.kind not in ("material", "item", "potion"):
             times = 1
         self.crafting = {"recipe": recipe, "times": times, "done": 0, "turn": 0,
-                         "next": pygame.time.get_ticks() + CRAFT_TURN_MS}
+                         "health": self.player.getCurrentHealth()}
         self.craftMessage = ""
 
     def stopCrafting(self, message):
@@ -1342,16 +1357,15 @@ class gameManager():
         self.addPopup("The floor gives way", self.playerPositionFlat)
         self.change = True
 
-    def stepCrafting(self, now):
-        """Called every frame: while crafting, one turn passes every CRAFT_TURN_MS (enemies move each turn).
-        Getting hurt stops the craft. Materials are only spent when an item finishes."""
+    def stepCrafting(self):
+        """Each world turn while crafting (worldTick): a turn of work on it. Getting hurt stops the craft.
+        Materials are only spent when an item finishes."""
         craft = self.crafting
-        if craft is None or now < craft["next"]:
+        if craft is None:
             return
         recipe = craft["recipe"]
-        craft["next"] = now + CRAFT_TURN_MS
-        healthBefore = self.player.getCurrentHealth()
-        self.enemyTurn()
+        healthBefore = craft.get("health", self.player.getCurrentHealth())
+        craft["health"] = self.player.getCurrentHealth()
         self.change = True
         if self.player.getCurrentHealth() < healthBefore:
             self.stopCrafting(f"You were hit! {recipe.name} wasn't finished")
@@ -3471,7 +3485,7 @@ class gameManager():
             self.inFlight.append(shot)
             if effect == "Pitch":
                 self.startGlide(self.playerPositionFlat, self.shotSpot(shot), shot)
-        self.enemyMove = True  # throwing takes your turn
+        self.enemyMove = True  # throwing takes an action
 
     def land(self, shot):
         """A thrown potion hits the ground. The splash is worked out now, so enemies that moved in are caught."""
@@ -4175,6 +4189,13 @@ class gameManager():
         self.change = True
 
     def enemyTurn(self):
+        """A turn's worth of time passes (realtime.ACTION_MS): units act as their times come up, and the world takes
+        its turn."""
+        realtime.advance(self, realtime.ACTION_MS)
+
+    def worldTick(self):
+        """The world's turn, every realtime.ACTION_MS: units act (those whose time has come), and fire, blood,
+        plants, buffs, floor events and the floors near you all step."""
         self.turnCount += 1
         self.worldTurn = getattr(self, "worldTurn", 0) + 1
         self.uncoverBodies()
@@ -4214,7 +4235,9 @@ class gameManager():
                 self.EnemyPositions.add(addPosition)
             else:
                 self.addUnsealed = False
+        self.starveGrubs()
         livingfloors.simulate(self)  # the floors near you take their turn too
+        self.stepCrafting()
 
     def growthOffset(self, growTurns):
         """Which turn of every growTurns this floor's plants grow on: each floor its own (by its number, and a works
@@ -4267,6 +4290,7 @@ class gameManager():
         camps, burning, Demise, blood, floor event and plants. Nothing that's only round you."""
         livingfloors.arrive(self)
         self.MoveEnemies()
+        self.starveGrubs()
         queen.stepCourt(self)
         expansion.stepCamp(self)
         self.stepBurning()
@@ -4274,6 +4298,11 @@ class gameManager():
         self.stepBlood()
         self.stepFloorEvent()
         self.stepPlants()
+
+    def starveGrubs(self):
+        """A farm floor's Dew Grubs go hungry, a turn at a time."""
+        if mineshafts.onSideFloor(self):
+            dwellerfarming.starveTurn(self)
 
     def MoveEnemies(self):
         listOfNewPositions = set()
@@ -4317,8 +4346,6 @@ class gameManager():
         self.EnemyPositions = {p for p in listOfNewPositions if self.grid[p][0] == 5 and len(self.grid[p]) > 2
                                and (not self.isBig(self.grid[p][2]) or self.grid[p][2].anchor == p)}
         self.movedEnemies = set()
-        if mineshafts.onSideFloor(self):  # a farm floor's Dew Grubs go hungry
-            dwellerfarming.starveTurn(self)
 
 
     def unitTurn(self, position, currentEnemy, organizerContext, campContext):
@@ -4328,8 +4355,10 @@ class gameManager():
         for action in range(self.enemyActions(currentEnemy)):
             if not occupancy.lift(self, position, currentEnemy):
                 break  # it died (or something took its place) during its first action
-            before = position
+            before, unitBefore = position, currentEnemy
             position, currentEnemy = self.enemyAct(position, currentEnemy, organizerContext, campContext)
+            if currentEnemy is not unitBefore:  # it became something else (a Royal Pupa hatching): same clock
+                currentEnemy.readyAt = getattr(unitBefore, "readyAt", None)
             if livingfloors.leaving(currentEnemy):
                 return None
             self.faceToward(currentEnemy, before, position)
@@ -4337,15 +4366,10 @@ class gameManager():
         return position
 
     def enemyActions(self, enemy):
-        """How many actions an enemy takes this turn: its speed goes into a pool, and it acts once for each
-        whole action there (the rest carries over)."""
-        speed = getattr(enemy, "speed", 1)
-        if speed == 2:  # saved before speed counted, when the quick ones had 2 (now enemies.FAST)
-            speed = enemy.speed = enemies.FAST
-        pool = getattr(enemy, "actionPool", 0.0) + speed
-        actions = int(pool)
-        enemy.actionPool = pool - actions
-        return actions
+        """How many actions an enemy takes now: one each time its own clock comes up (realtime.actionsDue)."""
+        if getattr(enemy, "speed", 1) == 2:  # saved before speed counted, when the quick ones had 2 (now enemies.FAST)
+            enemy.speed = enemies.FAST
+        return realtime.actionsDue(self, enemy)
 
     def enemyAct(self, i, currentEnemy, organizerContext, campContext):
         """One action for the enemy at i (already lifted off its tile). Returns (where it ends up, the enemy)."""
@@ -4547,6 +4571,7 @@ class gameManager():
             "unsealedKills": self.unsealedKills,
             "unsealedBanished": self.unsealedBanished,
             "worldTurn": self.worldTurn,
+            "clock": (self.gameTime, self.nextStep, self.nextWorldTick, self.playerReadyAt),
             "floorEvents": self.floorEvents,
             "motherlodes": self.motherlodes,
             "camps": self.camps,
@@ -4585,6 +4610,10 @@ class gameManager():
             self.fallen = data.get("fallen", {})
             self.memoryFade = data.get("memoryFade", {})
             self.floorCracks = data.get("floorCracks", {})
+            if "clock" in data:
+                self.gameTime, self.nextStep, self.nextWorldTick, self.playerReadyAt = data["clock"]
+            else:  # (saved before real time)
+                realtime.start(self)
             self.scorchedDoors = data.get("scorchedDoors", {})
             self.wallLamps = data.get("wallLamps", {})
             self.trackStarts = data.get("trackStarts", set())
@@ -4724,7 +4753,7 @@ class gameManager():
         if windowId == "character":
             minDamage, maxDamage = self.player.getMinMaxDamage()
             spec["rows"] = [("Health", f"{self.player.getCurrentHealth()} / {self.player.getMaxHealth()}"),
-                            ("Actions", f"{getattr(self.player, 'actionsSpent', 0)} / {getattr(self.player, 'actionsAllowed', 1)}"),
+                            ("Action Time", f"{realtime.cooldown(self.player.getSpeed()):.0f} ms"),
                             ("AC", self.player.damageReduction()),
                             ("Evasion", f"{self.player.evasion() * 100:.1f}%"), ("Clean Dodge", f"{self.player.cleanDodge() * 100:.0f}%"),
                             ("Fire Resist", self.player.fireResistance()),
@@ -5150,7 +5179,7 @@ class gameManager():
 
     def RunGame(self):
         while self.running:
-            self.clock.tick(FPS)
+            frameMs = self.clock.tick(FPS)
             self.sound.setCity(self.scene == "playing" and self.proportion == metropolis.METROPOLIS)  # the city's own music
             self.sound.update()
 
@@ -5193,13 +5222,15 @@ class gameManager():
 
             self.grid[self.playerPositionFlat][0] = 1
 
-            self.stepCrafting(pygame.time.get_ticks())
+            self.playQueuedKey()
             self.stepAutoPlay(pygame.time.get_ticks())
             self.stepPatience(pygame.time.get_ticks())
 
             if self.enemyMove:
                 self.spendActions(1)
                 self.enemyMove = False
+            if realtime.isRunning(self):
+                realtime.advance(self, min(frameMs, realtime.MAX_FRAME_MS))
 
             if self.currentLocation[0] == expansion.HOLE:  # you stepped on a hole, or the floor broke under you
                 self.change = True
