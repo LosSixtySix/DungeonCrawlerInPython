@@ -438,6 +438,7 @@ class gameManager():
         self.queuedKey = None  # a key pressed before your last action was done: it happens once you're ready (realtime.py)
         self.queuedFromHolding = False  # that key came from holding it down: letting go drops it
         self.queuedWhileAiming = False  # it was pressed while aiming a throw (it throws): it only plays if you still are
+        self.heldInteract = None  # the interact key press you're holding down: used again each time you're ready
 
         self.swap = None  # an equipment swap waiting for Enter (see startSwap)
         self.inventoryScroll = 0  # the Inventory window's top row (see scrollInventory)
@@ -553,6 +554,8 @@ class gameManager():
         self.patienceMs = 0  # any key breaks your patience
         if repeat and (self.rebinding is not None or not self.isRepeatable(event.key)):
             return  # a held key repeating: ignored unless it's one that should repeat
+        if repeat and self.scene == "playing" and self.isAction(event.key, "interact"):
+            return  # (holding interact is handled by repeatHeldInteract, not the keyboard's repeats)
         self.change = True
         if self.scene == "title":
             return self.onTitleKey(event.key)
@@ -572,6 +575,8 @@ class gameManager():
                 self.console.write("good", "Stopped: your turn again")
             return
         aiming = self.throwing is not None
+        if not aiming and self.isAction(event.key, "interact"):
+            self.heldInteract = event  # (kept using while you hold it: repeatHeldInteract)
         if not realtime.playerReady(self) and self.spendsAction(event, aiming):
             self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
             self.queuedFromHolding = repeat
@@ -599,8 +604,8 @@ class gameManager():
             return not dropping and self.focus not in ("crafting", "shop")
         if self.isAction(event.key, "interact"):
             return not (self.focus == "shop" and "shop" in self.openWindows)  # (buying and selling are free)
-        if self.direction(event.key) is not None:
-            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS)  # (only a step on the map)
+        if self.direction(event.key) is not None:  # (only a step on the map; holding interact, it's a turn)
+            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS or self.holdingInteract())
         return self.isAction(event.key, "wait") or self.isAction(event.key, "drop_glowrock")
 
     def playQueuedKey(self):
@@ -617,6 +622,21 @@ class gameManager():
             self.onThrowKey(event.key)
         else:
             self.onPlayKey(event)
+
+    def holdingInteract(self):
+        """Is the interact key held down right now?"""
+        return self.heldInteract is not None and self.heldInteract.key in self.keysHeld
+
+    def repeatHeldInteract(self):
+        """Holding interact keeps using whatever you face, once each time you're ready (digging, attacking...).
+        Turn while holding it and the next use is on the tile you now face, without letting go."""
+        if not self.holdingInteract() or self.queuedKey is not None or self.enemyMove or not realtime.playerReady(self):
+            return
+        if self.pausePage is not None or self.crafting is not None or self.throwing is not None or self.console.open:
+            return
+        self.setLookPosition()  # (you may have just turned)
+        self.change = True
+        self.onPlayKey(self.heldInteract)
 
     def onPlayKey(self, event):
         """A key while playing: windows, moving, interacting, waiting..."""
@@ -1798,6 +1818,8 @@ class gameManager():
             self.player.playerDirection = newDirection
         elif self.focus in LIST_WINDOWS:
             self.moveSelection(dx, dy)
+        elif self.holdingInteract():  # holding interact: turn to use it on the next tile instead of stepping
+            self.player.playerDirection = newDirection
         else:
             self.player.playerDirection = newDirection
             if dx and not self.sameRow(self.playerPositionFlat, self.playerPositionFlat + dx):
@@ -5251,6 +5273,7 @@ class gameManager():
             if self.scene != "playing":  # "Quit to Title" was chosen
                 continue
             self.playQueuedKey()  # (with the other keys: before you're marked on the map, so you're drawn where you step)
+            self.repeatHeldInteract()
 
             if "items" in self.openWindows and self.getItemsFromGrid() is None:
                 self.closeWindow("items")

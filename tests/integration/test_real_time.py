@@ -120,14 +120,14 @@ class PlayerClockTests(RealTimeTest):
 
     def test_letting_go_of_a_held_key_stops_it_at_once(self):
         here = standInOpenFloor(self.game, facing=LEFT)
-        interact = self.game.settings.hotkeys["interact"]
-        held = pygame.event.Event(pygame.KEYDOWN, key=interact, mod=0)
-        self.game.spendActions(1)  # (busy with the last swing)
-        self.game.onKeyDown(held)
+        up = self.game.settings.hotkeys["move_up"]
+        held = pygame.event.Event(pygame.KEYDOWN, key=up, mod=0)
+        self.game.keysHeld.add(up)  # (held down since before your last step)
+        self.game.spendActions(1)  # (busy with the last step)
         self.game.onKeyDown(held)  # the key repeating while held: queued for when you're ready
         self.assertIsNotNone(self.game.queuedKey)
-        self.game.onKeyUp(pygame.event.Event(pygame.KEYUP, key=interact, mod=0))
-        self.assertIsNone(self.game.queuedKey, "no extra swing after you let go")
+        self.game.onKeyUp(pygame.event.Event(pygame.KEYUP, key=up, mod=0))
+        self.assertIsNone(self.game.queuedKey, "no extra step after you let go")
         keyDown(self.game, self.game.settings.hotkeys["move_left"])
         realtime.advance(self.game, realtime.ACTION_MS)
         self.game.playQueuedKey()
@@ -208,6 +208,71 @@ class FreeKeysTests(RealTimeTest):
             self.game.playQueuedKey()
         onPlayKey.assert_not_called()
         self.assertIsNone(self.game.queuedKey)
+
+
+class HoldingInteractTests(RealTimeTest):
+    """Holding interact keeps using what you face, once each time you're ready. Pressing a direction while holding
+    it turns you to use it on that tile instead, without letting go."""
+
+    def setUp(self):
+        super().setUp()
+        self.here = standInOpenFloor(self.game, facing=LEFT)
+        self.interactKey = self.game.settings.hotkeys["interact"]
+        self.swings = []  # the tile each swing was at
+        self.game.onInteract = lambda forceAttack=False: (self.swings.append(self.game.PlayerLookPosition),
+                                                          setattr(self.game, "enemyMove", True))
+
+    def frame(self):
+        """One frame of the game's loop: a held key used again, your action spent, time passing."""
+        self.game.playQueuedKey()
+        self.game.repeatHeldInteract()
+        if self.game.enemyMove:
+            self.game.spendActions(1)
+            self.game.enemyMove = False
+        realtime.advance(self.game, SECOND // 60)
+
+    def holdInteract(self):
+        self.game.onKeyDown(pygame.event.Event(pygame.KEYDOWN, key=self.interactKey, mod=0))
+
+    def test_holding_it_swings_each_time_you_are_ready(self):
+        self.holdInteract()
+        for _ in range(60):  # a second
+            self.frame()
+        self.assertEqual(len(self.swings), 4)
+
+    def test_letting_go_stops_it(self):
+        self.holdInteract()
+        self.frame()
+        self.game.onKeyUp(pygame.event.Event(pygame.KEYUP, key=self.interactKey, mod=0))
+        for _ in range(60):
+            self.frame()
+        self.assertEqual(len(self.swings), 1)
+
+    def test_the_keyboards_own_repeats_add_no_extra_swings(self):
+        self.holdInteract()
+        for frameNumber in range(60):
+            if frameNumber % 5 == 0:
+                self.holdInteract()  # (a repeat: the key is still down)
+            self.frame()
+        self.assertEqual(len(self.swings), 4)
+
+    def test_a_direction_while_holding_it_turns_you_onto_the_new_tile(self):
+        self.holdInteract()
+        self.frame()
+        keyDown(self.game, self.game.settings.hotkeys["move_up"])
+        self.assertEqual(self.game.playerPositionFlat, self.here, "you turn, you don't step")
+        for _ in range(20):
+            self.frame()
+        above = self.here - self.game.rowLength
+        self.assertEqual(self.swings[0], self.here - 1)
+        self.assertEqual(self.swings[-1], above, "the next swing is at the tile you turned to")
+
+    def test_without_holding_it_a_direction_still_steps(self):
+        keyDown(self.game, self.interactKey)
+        self.frame()
+        realtime.advance(self.game, realtime.ACTION_MS)
+        keyDown(self.game, self.game.settings.hotkeys["move_left"])
+        self.assertEqual(self.game.playerPositionFlat, self.here - 1)
 
 
 class HoldingAMoveKeyTests(RealTimeTest):
