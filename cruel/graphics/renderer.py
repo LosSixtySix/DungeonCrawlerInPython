@@ -17,6 +17,8 @@ from cruel.world import ropes
 
 # Dithered light: tiles in view get a pattern of dark pixels the further they are from the player.
 # Each amount is the fraction of a tile's pixels darkened, used for the middle and outer part of the vision range.
+SHARP_ZOOM = 2  # zoomed in this far or more, a unit drawn from a full-size picture (the Goblin Chieftain) is drawn
+#               from it at the screen's tile size, not as its small map picture scaled up (see sharpUnits)
 DITHER_AMOUNTS = (0.125, 0.25)  # "Soft" from the Dithered Light page
 # Sway: the light's center drifts slowly around the player, like a torch swinging in your hand.
 SWAY_FPS = 10       # how many times a second the light moves (a stepped, retro feel)
@@ -339,6 +341,7 @@ class renderer():
         self.memoryFalloff = memoryFalloff  # (radius, curve, door darkest) for drawMemoryFalloff, or None
         self.smokeHere = smoke or {}  # Smoke Bomb smoke: whoever stands in it isn't drawn
         self.playerWalking = walk is not None  # (your tile is drawn without you: you're drawn over the map, see drawWalk)
+        self.sharpTileSize = self.tileSize * int(zoom) if int(zoom) >= SHARP_ZOOM else None  # (see sharpUnits)
         light = self.lightShape(lightTime, lightStyle)
         if getattr(self, "drawnGrid", None) is not grid:  # a different floor (or the first frame): start over
             self.resetMap()
@@ -372,12 +375,15 @@ class renderer():
         if walk is not None:
             self.drawWalk(playerPosition, player.playerDirection, walk[2], walkShift)
         self.drawMemoryFalloff(grid, playerPosition, self.aimDrawn)
-        if throws is not None:
+        sharp = self.sharpUnits(grid) if self.win is not screen else []
+        if throws is not None and not sharp:
             self.drawThrows(throws)
         view, self.win = self.win, screen
         if view is not screen:
             w, h = view.get_size()
             self.win.blit(pygame.transform.scale(view, (w * self.zoom, h * self.zoom)), self.viewOrigin)
+        if sharp:
+            self.drawSharpUnits(sharp, throws, view.get_size())
 
         self.drawPopups(popups)
         if hud is not None:
@@ -1896,7 +1902,8 @@ class renderer():
             extra = (obj.name, getattr(obj, "look", None), i in getattr(self, "smokeHere", {}),
                      (second.name, getattr(second, "look", None), self.enemyFacing(second)) if second is not None else None,
                      sprites.shardFrameFor(getattr(self, "lightTime", 0.0)) if obj.name == "Unsealed" else None,
-                     self.giantQuarter(i, obj) if getattr(obj, "size", 1) > 1 else None, self.enemyFacing(obj))
+                     self.giantQuarter(i, obj) if getattr(obj, "size", 1) > 1 else None, self.enemyFacing(obj),
+                     self.isSharp(obj))
         lighting = None
         if memorized:  # a fading remembered tile: how dark it has got (gameManager.stepForgetting)
             lighting = ("fade", getattr(self, "memoryFade", {}).get(i, 0))
@@ -2066,8 +2073,69 @@ class renderer():
             return self.sprites["enemies"][unit.name][self.enemyFacing(unit)]
         return None
 
+    def isSharp(self, unit):
+        """Is this unit drawn sharp, over the zoomed-in screen, instead of on the map (see sharpUnits)?"""
+        return getattr(self, "sharpTileSize", None) is not None and unit is not None and unit.name == sprites.CHIEFTAIN_NAME
+
+    def sharpUnits(self, grid):
+        """[(map position, picture)]: the units in view drawn sharp. Zoomed in to SHARP_ZOOM or more, a unit
+        drawn from a full-size picture (the Goblin Chieftain) is left off the map, and drawn from that picture at
+        the screen's tile size over the zoomed-in map instead, so it isn't a small picture scaled up. One sharing
+        its space is drawn small on the map as usual."""
+        if getattr(self, "sharpTileSize", None) is None:
+            return []
+        viewWidth, viewHeight = self.win.get_size()
+        firstColumn = max(0, -self.mapOffset[0] // self.tileSize)
+        firstRow = max(0, -self.mapOffset[1] // self.tileSize)
+        lastColumn = min(self.rowLength - 1, (viewWidth - self.mapOffset[0]) // self.tileSize)
+        lastRow = (viewHeight - self.mapOffset[1]) // self.tileSize
+        found = []
+        for row in range(firstRow, lastRow + 1):
+            for column in range(firstColumn, lastColumn + 1):
+                position = row * self.rowLength + column
+                tile = grid.get(position)
+                if tile is None or tile[0] != 5 or tile[1] != 1 or len(tile) < 3 or not self.isSharp(tile[2]):
+                    continue
+                if position in self.smokeHere or position in self.sharedTiles:
+                    continue
+                found.append((position, self.sharpPicture(tile[2])))
+        return found
+
+    def sharpPicture(self, unit):
+        """A sharp unit's picture at the screen's tile size, facing its way (made once per look and size)."""
+        look = getattr(unit, "look", None)
+        if look not in sprites.EXPANSION_LOOKS:
+            look = None
+        cache = self.__dict__.setdefault("sharpCache", {})
+        key = (look, self.sharpTileSize)
+        if key not in cache:
+            if len(cache) > 32:
+                cache.clear()
+            cloth = sprites.EXPANSION_LOOKS[look]["chief"]["r"] if look is not None else None
+            cache[key] = sprites.makeChieftain(self.sharpTileSize, cloth, shadowOffset=self.sharpTileSize // self.tileSize)
+        return cache[key][self.enemyFacing(unit)]
+
+    def drawSharpUnits(self, sharp, throws, viewSize):
+        """The sharp units over the zoomed-in screen, then whatever is thrown or flying over the map, drawn on its
+        own see-through layer and scaled up the same way, so it still shows over them."""
+        for position, picture in sharp:
+            self.win.blit(picture, self.tileOnScreen(position))
+        if throws is None:
+            return
+        layer = getattr(self, "throwLayer", None)
+        if layer is None or layer.get_size() != viewSize:
+            layer = self.throwLayer = pygame.Surface(viewSize, pygame.SRCALPHA)
+        layer.fill((0, 0, 0, 0))
+        screen, self.win = self.win, layer
+        self.drawThrows(throws)
+        self.win = screen
+        self.win.blit(pygame.transform.scale(layer, (viewSize[0] * self.zoom, viewSize[1] * self.zoom)), self.viewOrigin)
+
     def drawUnit(self, unit, i, left, top, small=False):
-        """Draws a unit with its top-left at (left, top): full size, or (small) shrunk to share its space."""
+        """Draws a unit with its top-left at (left, top): full size, or (small) shrunk to share its space. A sharp
+        unit isn't drawn on the map: it's drawn over the zoomed-in screen (see sharpUnits)."""
+        if not small and self.isSharp(unit):
+            return
         picture = self.unitPicture(unit, i)
         if picture is None:  # an enemy with no picture yet: a plain square
             size = self.sharedSize() if small else self.tileSize
