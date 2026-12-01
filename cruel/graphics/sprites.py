@@ -1,6 +1,7 @@
 import math
 import random
 import pygame
+from cruel.core import paths
 from cruel.world import bodies
 from cruel.world import plants
 from cruel.world import themes
@@ -19,26 +20,12 @@ Each picture is a list of 10 strings; every character is one pixel:
 pictures recolor themselves on every floor.
 """
 
-# The player: the Torchbearer, standing upright and seen from straight above, drawn FACING UP (the top of
-# the grid is the front). The other directions are rotations. The clothing is the same cobalt blue on every
-# floor (it stood out best against all 15 themes' floors, and sets off the orange flame):
-#  c  clothing   C  dark clothing   l  clothing highlight   h  hair   s  skin   n  torch handle
-#  f  flame      F  bright flame
-PLAYER = [
-    ".......F..",
-    "......fFf.",
-    "...kkkkn..",
-    ".kkhhhhsk.",
-    "kcchhhhcck",
-    "kcchhhhcck",
-    "kcckkkkcck",
-    ".kcclccck.",
-    "..kCCCCk..",
-    "...kkkk...",
-]
+# The player: the Torchbearer, a drawn picture (assets/torchbearer.png) seen from straight above, FACING UP
+# (the torch flame points the way it faces). The other directions are rotations. It looks the same on every floor.
+PLAYER_PICTURE = "assets/torchbearer.png"
 # The game's facing numbers (0 left, 1 right, 2 up, 3 down) -> clockwise quarter turns from "up"
 PLAYER_TURNS = {2: 0, 1: 1, 3: 2, 0: 3}
-PLAYER_COLOR = (74, 106, 208)  # cobalt blue
+SOLID_ALPHA = 110  # shrinking blends edge pixels with the see-through around them; this see-through or less is dropped
 
 # ---------------------------------------------------------------- enemies
 # Top-down, FACING DOWN (the bottom of the grid is the front). Each enemy type has fixed colors so it looks
@@ -932,12 +919,6 @@ def chestRoles(colors, base, stud):
     return palette
 
 
-def playerRoles(colors):
-    base = list(PLAYER_COLOR)
-    return {"k": themes.mix(colors["fog"], [0, 0, 0], 0.5), "c": themes.mix(base, [0, 0, 0], 0.22), "C": themes.mix(base, [0, 0, 0], 0.5),
-            "l": base, "h": (58, 42, 32), "s": (201, 160, 122), "n": (122, 82, 50), "f": (255, 160, 60), "F": (255, 236, 160)}
-
-
 def rotateClockwise(rows, turns):
     for _ in range(turns):
         rows = ["".join(column) for column in zip(*rows[::-1])]
@@ -960,9 +941,43 @@ def makeShadowed(rows, palette, tileSize):
     return surface
 
 
-def makePlayer(colors, facing, tileSize):
+def shrinkToTile(picture, tileSize):
+    """The drawn part of a picture (its see-through border cut away), shrunk to fit a tile without stretching
+    and centered on it. Each tile pixel is the average of the picture pixels it covers; edge pixels that end up
+    mostly see-through are dropped and the rest made solid, so the outline stays crisp."""
+    drawn = picture.subsurface(picture.get_bounding_rect()).copy()
+    scale = tileSize / max(drawn.get_size())
+    width, height = max(1, round(drawn.get_width() * scale)), max(1, round(drawn.get_height() * scale))
+    shrunk = pygame.transform.smoothscale(drawn.premul_alpha(), (width, height))
+    for pixelY in range(height):
+        for pixelX in range(width):
+            red, green, blue, alpha = shrunk.get_at((pixelX, pixelY))
+            if alpha <= SOLID_ALPHA:
+                shrunk.set_at((pixelX, pixelY), (0, 0, 0, 0))
+            else:
+                shrunk.set_at((pixelX, pixelY), (min(255, red * 255 // alpha), min(255, green * 255 // alpha), min(255, blue * 255 // alpha), 255))
+    tile = pygame.Surface((tileSize, tileSize), pygame.SRCALPHA)
+    tile.blit(shrunk, ((tileSize - width) // 2, (tileSize - height) // 2))
+    return tile
+
+
+def withShadow(tile):
+    """A tile picture with a shadow one pixel down and to the right of it, like makeShadowed's."""
+    shadowed = pygame.Surface(tile.get_size(), pygame.SRCALPHA)
+    width, height = tile.get_size()
+    for pixelY in range(height - 1):
+        for pixelX in range(width - 1):
+            if tile.get_at((pixelX, pixelY)).a and not tile.get_at((pixelX + 1, pixelY + 1)).a:
+                shadowed.set_at((pixelX + 1, pixelY + 1), (0, 0, 0, 115))
+    shadowed.blit(tile, (0, 0))
+    return shadowed
+
+
+def makePlayer(facing, tileSize):
     """The player facing one direction, with its shadow."""
-    return makeShadowed(rotateClockwise(PLAYER, PLAYER_TURNS[facing]), playerRoles(colors), tileSize)
+    picture = pygame.image.load(paths.resourcePath(PLAYER_PICTURE))
+    facingUp = shrinkToTile(picture, tileSize)
+    return withShadow(pygame.transform.rotate(facingUp, -90 * PLAYER_TURNS[facing]))  # negative angles turn clockwise
 
 
 def enemyRoles(colors, fixedColors):
@@ -1293,7 +1308,7 @@ def buildSprites(colors, tileSize):
         "cursedChest": makeSurface(CHEST, chestRoles(colors, *CURSED_CHEST_COLOR), tileSize),
         "piles": [makeSurface(rows, pileRoles(colors, fixed), tileSize) for rows, fixed in PILE_SPRITES],
         "glowrock": makeShadowed(GLOWROCK, enemyRoles(colors, GLOWROCK_COLORS), tileSize),
-        "player": {facing: makePlayer(colors, facing, tileSize) for facing in PLAYER_TURNS},
+        "player": {facing: makePlayer(facing, tileSize) for facing in PLAYER_TURNS},
         "enemies": {name: {f: makeShadowed(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
                     for name, (rows, fixed) in ENEMY_SPRITES.items()},
         "giants": {name: {f: makeGiantQuarters(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
