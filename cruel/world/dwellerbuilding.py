@@ -315,6 +315,7 @@ def build(game, position, worker, plan):
         dwellerfarming.pickCrop(game, spot, worker)
     elif action == "dig":
         rock = game.grid[spot][2]
+        game.faceToward(worker, position, spot)  # it turns to the rock it digs
         game.chip(spot, position)
         rock.takeDamage(dwellerwork.MINE_SWING, game.tileSize)
         if rock.hp <= 0:

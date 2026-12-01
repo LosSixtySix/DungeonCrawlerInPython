@@ -953,14 +953,15 @@ def shrinkToTile(picture, tileSize, box=None):
     return tile
 
 
-def withShadow(tile):
-    """A tile picture with a shadow one pixel down and to the right of it, like makeShadowed's."""
+def withShadow(tile, offset=1):
+    """A tile picture with a shadow offset pixels down and to the right of it, like makeShadowed's (a bigger
+    picture of a tile gets a longer shadow, so it falls as far across the tile)."""
     shadowed = pygame.Surface(tile.get_size(), pygame.SRCALPHA)
     width, height = tile.get_size()
-    for pixelY in range(height - 1):
-        for pixelX in range(width - 1):
-            if tile.get_at((pixelX, pixelY)).a and not tile.get_at((pixelX + 1, pixelY + 1)).a:
-                shadowed.set_at((pixelX + 1, pixelY + 1), (0, 0, 0, 115))
+    for pixelY in range(height - offset):
+        for pixelX in range(width - offset):
+            if tile.get_at((pixelX, pixelY)).a and not tile.get_at((pixelX + offset, pixelY + offset)).a:
+                shadowed.set_at((pixelX + offset, pixelY + offset), (0, 0, 0, 115))
     shadowed.blit(tile, (0, 0))
     return shadowed
 
@@ -975,10 +976,10 @@ def playerPictures():
     return standing, frames, box
 
 
-def facingTile(picture, box, facing, tileSize):
+def facingTile(picture, box, facing, tileSize, shadowOffset=1):
     """A full-size picture facing up, shrunk to a tile, turned to face one direction, with its shadow."""
     facingUp = shrinkToTile(picture, tileSize, box)
-    return withShadow(pygame.transform.rotate(facingUp, -90 * PLAYER_TURNS[facing]))  # negative angles turn clockwise
+    return withShadow(pygame.transform.rotate(facingUp, -90 * PLAYER_TURNS[facing]), shadowOffset)  # negative angles turn clockwise
 
 
 def makePlayer(facing, tileSize):
@@ -998,11 +999,11 @@ def chieftainPicture(cloth=None):
     return picture
 
 
-def makeChieftain(tileSize, cloth=None):
+def makeChieftain(tileSize, cloth=None, shadowOffset=1):
     """{facing: picture} for the Goblin Chieftain, shrunk to a tile and turned each way."""
     picture = chieftainPicture(cloth)
     box = picture.get_bounding_rect()
-    return {facing: facingTile(picture, box, facing, tileSize) for facing in FACINGS}
+    return {facing: facingTile(picture, box, facing, tileSize, shadowOffset) for facing in FACINGS}
 
 
 def makePlayerWalk(facing, tileSize):

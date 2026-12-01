@@ -4550,11 +4550,13 @@ class gameManager():
                 self.hitPlayer(currentEnemy, i)
             elif tileType == 2:
                 if currentEnemy.dig:
+                    self.faceToward(currentEnemy, i, newPosition)  # it turns to the wall it digs
                     self.chip(newPosition, i)
                     self.grid[newPosition][2].takeDamage(currentEnemy.wallDamage, self.tileSize)
                     if self.grid[newPosition][2].hp <= 0:
                         self.enemyBrokeWall(newPosition, currentEnemy)
                 elif currentEnemy.burrow:
+                    self.faceToward(currentEnemy, i, newPosition)
                     self.chip(newPosition, i)
                     self.enemyOccupiedItemSpaces[newPosition] = copy.copy(self.grid[newPosition])
                     self.enemyOccupiedItemSpaces[newPosition][2].hp -= 1

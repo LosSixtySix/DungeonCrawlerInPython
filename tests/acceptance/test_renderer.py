@@ -7,6 +7,8 @@ import random
 import unittest
 from unittest import mock
 from cruel.core import gamemanager
+from cruel.entities import enemies
+from cruel.graphics import sprites
 from cruel.graphics import renderer
 from cruel.world import metropolis
 from cruel.world import plants
@@ -197,6 +199,69 @@ class PlayingFrameTests(unittest.TestCase):
         self.game.addPopup("+2 Wood", self.game.playerPositionFlat)
         self.game.addBlood(self.game.playerPositionFlat + 1, 0.8)
         self.game.draw()
+
+
+class SharpUnitTests(unittest.TestCase):
+    """Zoomed in, a unit drawn from a full-size picture (the Goblin Chieftain) is drawn from it at the screen's
+    size, not as its small map picture scaled up."""
+
+    def setUp(self):
+        random.seed(2)
+        self.game = newGame()
+        self.chieftainSpot = self.game.playerPositionFlat + 1
+        self.game.grid[self.chieftainSpot] = [5, 1, enemies.GoblinChief()]
+        self.game.EnemyPositions.add(self.chieftainSpot)
+        self.game.setPositionsVisible()
+        self.game.grid[self.chieftainSpot][1] = 1
+        for message in self.game.messageBools:  # (the new floor's name would cover the map)
+            self.game.messageBools[message] = False
+
+    def screenTile(self):
+        """Every pixel of the chieftain's tile on the screen, row by row."""
+        tile = self.game.painter.tileOnScreen(self.chieftainSpot)
+        return [[tuple(self.game.win.get_at((tile.left + pixelX, tile.top + pixelY))) for pixelX in range(tile.width)]
+                for pixelY in range(tile.height)]
+
+    def isBlocky(self, pixels, zoom):
+        """Every zoom x zoom block of the tile is one color: a small picture scaled up."""
+        return all(len({pixels[blockY + pixelY][blockX + pixelX] for pixelY in range(zoom) for pixelX in range(zoom)}) == 1
+                   for blockY in range(0, len(pixels), zoom) for blockX in range(0, len(pixels), zoom))
+
+    def test_zoomed_in_the_chieftain_is_drawn_at_the_screen_s_size(self):
+        self.game.settings.mapZoom = 3
+        self.game.draw()
+        self.assertFalse(self.isBlocky(self.screenTile(), 3))
+
+    def test_it_is_the_full_size_picture_shrunk_to_the_screen_tile(self):
+        self.game.settings.mapZoom = 3
+        self.game.draw()
+        unit = self.game.grid[self.chieftainSpot][2]
+        expected = sprites.makeChieftain(self.game.tileSize * 3, shadowOffset=3)[self.game.painter.enemyFacing(unit)]
+        pixels = self.screenTile()
+        for pixelY in range(expected.get_height()):
+            for pixelX in range(expected.get_width()):
+                if expected.get_at((pixelX, pixelY)).a == 255:
+                    self.assertEqual(pixels[pixelY][pixelX][:3], tuple(expected.get_at((pixelX, pixelY)))[:3])
+
+    def test_not_zoomed_in_it_is_drawn_on_the_map_as_before(self):
+        self.game.settings.mapZoom = 1
+        self.game.draw()
+        self.assertEqual(self.game.painter.sharpUnits(self.game.grid), [])
+        self.assertFalse(self.game.painter.isSharp(self.game.grid[self.chieftainSpot][2]))
+
+    def test_a_faction_chieftain_wears_its_cloth_zoomed_in(self):
+        self.game.grid[self.chieftainSpot][2].look = "tidewater"
+        self.game.settings.mapZoom = 3
+        self.game.draw()
+        cloth = sprites.EXPANSION_LOOKS["tidewater"]["chief"]["r"]
+        self.assertIn(cloth, {pixel[:3] for row in self.screenTile() for pixel in row})
+
+    def test_things_in_the_air_are_still_drawn_over_it(self):
+        self.game.settings.mapZoom = 3
+        with mock.patch.object(self.game.painter, "drawThrows") as drawThrows:
+            self.game.draw()
+        drawThrows.assert_called_once()
+        self.assertIs(self.game.painter.win, self.game.win)
 
 
 if __name__ == "__main__":

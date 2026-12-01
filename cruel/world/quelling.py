@@ -123,6 +123,7 @@ def clear(game, position, spot, dweller):
     elif isBuildingWall(tile):
         tile[2].corruptedBy = None
     else:
+        game.faceToward(dweller, position, spot)  # it turns to the rock it swings at
         game.chip(spot, position)
         tile[2].takeDamage(dwellerwork.MINE_SWING, game.tileSize)
         if tile[2].hp <= 0:

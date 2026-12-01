@@ -473,6 +473,7 @@ def digToward(gm, i, org, target, context):
 
 def hitWall(gm, i, org, t):
     w = gm.grid[t][2]
+    gm.faceToward(org, i, t)  # (an organizer is round and never looks turned, but it faces the wall all the same)
     gm.chip(t, i)
     w.takeDamage(BREAK_DAMAGE, gm.tileSize)
     if w.hp <= 0:

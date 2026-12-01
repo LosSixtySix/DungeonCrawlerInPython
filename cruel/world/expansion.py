@@ -664,6 +664,7 @@ def swapWith(gm, ctx, i, unit, tiles):
 
 def digWall(gm, i, unit, t, damage):
     w = gm.grid[t][2]
+    gm.faceToward(unit, i, t)  # it turns to the wall it digs
     gm.chip(t, i)
     w.takeDamage(damage, gm.tileSize)
     if w.hp <= 0:
