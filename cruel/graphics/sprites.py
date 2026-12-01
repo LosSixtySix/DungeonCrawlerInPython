@@ -26,6 +26,11 @@ PLAYER_PICTURE = "assets/torchbearer.png"
 # Its walk: a row of square frames, also facing up. 1 step, 2 pass, 3 step on the other foot, 4 pass (see walking.py)
 PLAYER_WALK_PICTURE = "assets/torchbearerWalk.png"
 WALK_FRAMES = 4
+# The Goblin Chieftain: a drawn picture too, FACING UP like the player (its axe forward), turned the same way.
+# Its tunic is one red (CHIEFTAIN_CLOTH); an Expansion faction's chieftain wears its own "r" cloth instead.
+CHIEFTAIN_PICTURE = "assets/goblinChieftain.png"
+CHIEFTAIN_NAME = "Goblin Chieftan"  # (spelled as in enemies.py)
+CHIEFTAIN_CLOTH = (138, 36, 50)
 # The game's facing numbers (0 left, 1 right, 2 up, 3 down) -> clockwise quarter turns from "up"
 PLAYER_TURNS = {2: 0, 1: 1, 3: 2, 0: 3}
 SOLID_ALPHA = 110  # shrinking blends edge pixels with the see-through around them; this see-through or less is dropped
@@ -74,21 +79,6 @@ DIRE_MOLE = [
     "....nn....",
 ]
 DIRE_MOLE_COLORS = {"m": (58, 48, 52), "M": (38, 32, 31), "l": (82, 69, 72), "c": (168, 156, 140), "C": (122, 112, 100), "n": (122, 80, 80), "d": (74, 58, 40), "s": (90, 86, 82), "e": (154, 154, 154)}
-
-# Goblin Chieftain: the horned helm on a goblin's lean frame, in dark red, with a long blade
-GOBLIN_CHIEFTAIN = [
-    "..........",
-    "...kkkk...",
-    "..kfrrfk..",
-    ".krrkkrrk.",
-    "xxkkIIkkxx",
-    ".krkiikrk.",
-    ".krrkkrrh.",
-    "..krrrrk.I",
-    "...kkkk..I",
-    ".........I",
-]
-GOBLIN_CHIEFTAIN_COLORS = {"I": (138, 116, 96), "f": (90, 78, 68), "h": (69, 88, 47), "i": (92, 74, 60), "r": (90, 30, 34), "x": (184, 174, 152)}
 
 # The Unsealed: a void core with four broken pieces of the seal circling it (drawn per animation frame)
 UNSEALED_CORE = [
@@ -446,7 +436,6 @@ def factionPictures(look):
     colors = EXPANSION_LOOKS[look]
     return {
         "Goblin": (GOBLIN, {**GOBLIN_COLORS, **colors["goblin"]}),
-        "Goblin Chieftan": (GOBLIN_CHIEFTAIN, {**GOBLIN_CHIEFTAIN_COLORS, **colors["chief"]}),
         "Goblin Builder": (GOBLIN_BUILDER, {**GOBLIN_BUILDER_COLORS, **colors["goblin"], "M": colors["mallet"]}),
         "Goblin Farmer": (GOBLIN_FARMER, {**GOBLIN_FARMER_COLORS, **colors["goblin"], "b": colors["goblin"]["c"],
                                           "M": colors["mallet"]}),
@@ -538,7 +527,6 @@ ENEMY_SPRITES = {
     "Goblin": (GOBLIN, GOBLIN_COLORS),
     "Dire Rat": (DIRE_RAT, DIRE_RAT_COLORS),
     "Dire Mole": (DIRE_MOLE, DIRE_MOLE_COLORS),
-    "Goblin Chieftan": (GOBLIN_CHIEFTAIN, GOBLIN_CHIEFTAIN_COLORS),   # spelled as in enemies.py
     "Goblin Builder": (GOBLIN_BUILDER, GOBLIN_BUILDER_COLORS),
     "Goblin Farmer": (GOBLIN_FARMER, GOBLIN_FARMER_COLORS),
     "Goblin Archer": (GOBLIN_ARCHER, GOBLIN_ARCHER_COLORS),
@@ -999,6 +987,24 @@ def makePlayer(facing, tileSize):
     return facingTile(standing, box, facing, tileSize)
 
 
+def chieftainPicture(cloth=None):
+    """The Goblin Chieftain's full-size picture, facing up, its tunic recolored to cloth when given."""
+    picture = pygame.image.load(paths.resourcePath(CHIEFTAIN_PICTURE))
+    if cloth is not None:
+        for pixelY in range(picture.get_height()):
+            for pixelX in range(picture.get_width()):
+                if tuple(picture.get_at((pixelX, pixelY)))[:3] == CHIEFTAIN_CLOTH:
+                    picture.set_at((pixelX, pixelY), (*cloth, picture.get_at((pixelX, pixelY)).a))
+    return picture
+
+
+def makeChieftain(tileSize, cloth=None):
+    """{facing: picture} for the Goblin Chieftain, shrunk to a tile and turned each way."""
+    picture = chieftainPicture(cloth)
+    box = picture.get_bounding_rect()
+    return {facing: facingTile(picture, box, facing, tileSize) for facing in FACINGS}
+
+
 def makePlayerWalk(facing, tileSize):
     """The player's walk frames, facing one direction."""
     _, frames, box = playerPictures()
@@ -1336,7 +1342,7 @@ def buildSprites(colors, tileSize):
         "player": {facing: makePlayer(facing, tileSize) for facing in PLAYER_TURNS},
         "playerWalk": {facing: makePlayerWalk(facing, tileSize) for facing in PLAYER_TURNS},
         "enemies": {name: {f: makeShadowed(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
-                    for name, (rows, fixed) in ENEMY_SPRITES.items()},
+                    for name, (rows, fixed) in ENEMY_SPRITES.items()} | {CHIEFTAIN_NAME: makeChieftain(tileSize)},
         "giants": {name: {f: makeGiantQuarters(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
                    for name, (rows, fixed) in GIANT_SPRITES.items()},
         "unsealed": [makeShadowed(unsealedFrame(colors, f), enemyRoles(colors, UNSEALED_COLORS), tileSize) for f in range(SHARD_FRAMES)],
@@ -1348,7 +1354,8 @@ def buildSprites(colors, tileSize):
         "youngPlants": {kind: makeShadowed(YOUNG_PLANT, enemyRoles(colors, plants.PLANTS[kind]["colors"]), tileSize) for kind in PLANT_SPRITES},
         "seedPods": makeSurface(SEED_PODS, SEED_POD_COLORS, tileSize),
         "factions": {(name, look): {f: makeShadowed(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
-                     for look in EXPANSION_LOOKS for name, (rows, fixed) in factionPictures(look).items()},
+                     for look in EXPANSION_LOOKS for name, (rows, fixed) in factionPictures(look).items()}
+                    | {(CHIEFTAIN_NAME, look): makeChieftain(tileSize, EXPANSION_LOOKS[look]["chief"]["r"]) for look in EXPANSION_LOOKS},
         "spawner": makeShadowed(SPAWNER, enemyRoles(colors, SPAWNER_COLORS), tileSize),
         "signpost": makeShadowed(SIGNPOST, enemyRoles(colors, SIGNPOST_COLORS), tileSize),
         "streetLight": makeShadowed(STREET_LIGHT, enemyRoles(colors, STREET_LIGHT_COLORS), tileSize),

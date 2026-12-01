@@ -275,7 +275,7 @@ class BuildSpritesTests(unittest.TestCase):
                 self.assertEqual(len(pictures["chests"]), len(sprites.CHEST_COLORS))
                 self.assertEqual(set(pictures["player"]), set(sprites.PLAYER_TURNS))
                 self.assertEqual(set(pictures["playerWalk"]), set(sprites.PLAYER_TURNS))
-                self.assertEqual(set(pictures["enemies"]), set(sprites.ENEMY_SPRITES))
+                self.assertEqual(set(pictures["enemies"]), set(sprites.ENEMY_SPRITES) | {sprites.CHIEFTAIN_NAME})
                 self.assertEqual(len(pictures["unsealed"]), sprites.SHARD_FRAMES)
                 self.assertEqual(set(pictures["plants"]), set(sprites.PLANT_SPRITES))
                 self.assertEqual(set(pictures["stations"]), set(sprites.STATION_SPRITES))
@@ -306,6 +306,58 @@ class GoblinArcherTests(unittest.TestCase):
                 self.assertIs(rows, sprites.GOBLIN_ARCHER)
                 self.assertEqual(palette["c"], colors["goblin"]["c"])
                 self.assertEqual(palette["C"], colors["goblin"]["C"])
+
+
+class GoblinChieftainTests(unittest.TestCase):
+    """The Goblin Chieftain is a drawn picture (assets/goblinChieftain.png), shrunk and turned like the player."""
+
+    def test_the_chieftain_has_a_tile_sized_picture_for_every_facing(self):
+        for tileSize in (10, 12):
+            pictures = sprites.makeChieftain(tileSize)
+            with self.subTest(tileSize=tileSize):
+                self.assertEqual(set(pictures), set(sprites.FACINGS))
+                for picture in pictures.values():
+                    self.assertEqual(picture.get_size(), (tileSize, tileSize))
+
+    def test_every_floor_draws_the_chieftain_from_its_picture(self):
+        pictures = sprites.buildSprites(themes.randomTheme("Mixed").colors, 10)
+        expected = sprites.makeChieftain(10)
+        for facing in sprites.FACINGS:
+            drawn = pictures["enemies"][sprites.CHIEFTAIN_NAME][facing]
+            self.assertEqual(pygame.image.tobytes(drawn, "RGBA"), pygame.image.tobytes(expected[facing], "RGBA"))
+
+    def test_its_axe_points_the_way_it_faces(self):
+        def middleOfBody(picture):
+            """(column, row): the middle of its drawn pixels. Its wide body is behind the axe it holds forward."""
+            spots = [(pixelX, pixelY) for pixelX in range(10) for pixelY in range(10) if picture.get_at((pixelX, pixelY)).a == 255]
+            return sum(spot[0] for spot in spots) / len(spots), sum(spot[1] for spot in spots) / len(spots)
+        pictures = sprites.makeChieftain(10)
+        upColumn, upRow = middleOfBody(pictures[UP])
+        downColumn, downRow = middleOfBody(pictures[DOWN])
+        leftColumn, _ = middleOfBody(pictures[LEFT])
+        rightColumn, _ = middleOfBody(pictures[RIGHT])
+        self.assertGreater(upRow, downRow)
+        self.assertGreater(leftColumn, rightColumn)
+
+    def test_each_faction_dresses_it_in_its_own_cloth(self):
+        for look, colors in sprites.EXPANSION_LOOKS.items():
+            with self.subTest(look=look):
+                picture = sprites.chieftainPicture(colors["chief"]["r"])
+                drawn = {tuple(picture.get_at((pixelX, pixelY)))[:3] for pixelX in range(picture.get_width())
+                         for pixelY in range(picture.get_height()) if picture.get_at((pixelX, pixelY)).a}
+                self.assertIn(colors["chief"]["r"], drawn)
+                self.assertNotIn(sprites.CHIEFTAIN_CLOTH, drawn)
+
+    def test_a_wild_chieftain_keeps_its_red_tunic(self):
+        picture = sprites.chieftainPicture()
+        drawn = {tuple(picture.get_at((pixelX, pixelY)))[:3] for pixelX in range(picture.get_width())
+                 for pixelY in range(picture.get_height()) if picture.get_at((pixelX, pixelY)).a}
+        self.assertIn(sprites.CHIEFTAIN_CLOTH, drawn)
+
+    def test_every_faction_has_its_own_chieftain(self):
+        pictures = sprites.buildSprites(themes.randomTheme("Mixed").colors, 10)
+        for look in sprites.EXPANSION_LOOKS:
+            self.assertEqual(set(pictures["factions"][(sprites.CHIEFTAIN_NAME, look)]), set(sprites.FACINGS))
 
 
 class ArrowTests(unittest.TestCase):
