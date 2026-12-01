@@ -13,7 +13,7 @@ LEFT, RIGHT, UP, DOWN = 0, 1, 2, 3
 
 def everyMapPicture():
     """(name, rows, palette) for every one-tile picture that has a fixed palette."""
-    pictures = [("Player", sprites.PLAYER, None), ("Chest", sprites.CHEST, None), ("Moonbeam", sprites.MOONBEAM, None),
+    pictures = [("Chest", sprites.CHEST, None), ("Moonbeam", sprites.MOONBEAM, None),
                 ("Glowrock", sprites.GLOWROCK, sprites.GLOWROCK_COLORS), ("Spawner", sprites.SPAWNER, sprites.SPAWNER_COLORS),
                 ("Camp Chest", sprites.CAMP_CHEST, None), ("Sprout", sprites.SPROUT, None),
                 ("Young Plant", sprites.YOUNG_PLANT, None), ("Seed Pods", sprites.SEED_PODS, sprites.SEED_POD_COLORS)]
@@ -152,10 +152,51 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual((shadow.r, shadow.g, shadow.b), (0, 0, 0))
         self.assertGreater(shadow.a, 0)
 
-    def test_the_player_is_drawn_in_cobalt_blue(self):
-        playerPicture = sprites.makePlayer(self.theme.colors, DOWN, 10)
-        colors = {tuple(playerPicture.get_at((pixelX, pixelY)))[:3] for pixelX in range(10) for pixelY in range(10)}
-        self.assertIn(sprites.PLAYER_COLOR, colors)
+    def test_the_player_is_the_torchbearer_picture_shrunk_to_a_tile(self):
+        for tileSize in (10, 12):
+            for facing in sprites.PLAYER_TURNS:
+                with self.subTest(tileSize=tileSize, facing=facing):
+                    self.assertEqual(sprites.makePlayer(facing, tileSize).get_size(), (tileSize, tileSize))
+
+    def test_the_player_picture_fills_the_tile_across_and_sits_in_the_middle(self):
+        drawn = sprites.shrinkToTile(pygame.image.load(sprites.paths.resourcePath(sprites.PLAYER_PICTURE)), 10).get_bounding_rect()
+        self.assertEqual(drawn.width, 10)
+        spaceAbove, spaceBelow = drawn.top, 10 - drawn.bottom
+        self.assertLessEqual(abs(spaceAbove - spaceBelow), 1)
+
+    def test_shrinking_keeps_edges_crisp(self):
+        player = sprites.shrinkToTile(pygame.image.load(sprites.paths.resourcePath(sprites.PLAYER_PICTURE)), 10)
+        alphas = {player.get_at((pixelX, pixelY)).a for pixelX in range(10) for pixelY in range(10)}
+        self.assertEqual(alphas, {0, 255})
+
+    def test_shrinking_keeps_a_solid_color(self):
+        picture = pygame.Surface((40, 20), pygame.SRCALPHA)
+        picture.fill((200, 40, 60, 255), pygame.Rect(10, 5, 20, 10))
+        tile = sprites.shrinkToTile(picture, 10)
+        self.assertEqual(tuple(tile.get_at((5, 5))), (200, 40, 60, 255))
+        self.assertEqual(tile.get_bounding_rect(), pygame.Rect(0, 2, 10, 5))
+
+    def test_the_torch_flame_points_the_way_the_player_faces(self):
+        def flameSpot(picture):  # the brightest pixel is the flame's core
+            return max(((pixelX, pixelY) for pixelX in range(10) for pixelY in range(10)),
+                       key=lambda spot: sum(tuple(picture.get_at(spot))[:3]))
+        flameX, flameY = flameSpot(sprites.makePlayer(UP, 10))
+        self.assertLess(flameY, 5)
+        flameX, flameY = flameSpot(sprites.makePlayer(RIGHT, 10))
+        self.assertGreaterEqual(flameX, 5)
+        flameX, flameY = flameSpot(sprites.makePlayer(DOWN, 10))
+        self.assertGreaterEqual(flameY, 5)
+        flameX, flameY = flameSpot(sprites.makePlayer(LEFT, 10))
+        self.assertLess(flameX, 5)
+
+    def test_the_player_casts_a_shadow_down_and_to_the_right(self):
+        tile = pygame.Surface((10, 10), pygame.SRCALPHA)
+        tile.set_at((0, 0), (255, 0, 0, 255))
+        shadowed = sprites.withShadow(tile)
+        self.assertEqual(tuple(shadowed.get_at((0, 0))), (255, 0, 0, 255))
+        shadow = shadowed.get_at((1, 1))
+        self.assertEqual((shadow.r, shadow.g, shadow.b), (0, 0, 0))
+        self.assertGreater(shadow.a, 0)
 
     def test_a_big_picture_is_cut_into_one_piece_per_tile(self):
         giantPalette = sprites.enemyRoles(self.theme.colors, sprites.FIRE_GIANT_COLORS)
