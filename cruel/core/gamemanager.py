@@ -11,6 +11,7 @@ import math
 import os
 from cruel.core import paths
 from cruel.core import EventDispatcher
+from cruel.core import realtime
 from cruel.world import themes
 from cruel.core import attempts
 from cruel.world import events
@@ -94,15 +95,14 @@ POUCH_FULL_MESSAGES = 3  # how many times "pouch full" shows for one material be
 SAVE_VERSION = 2  # 2: the map now fills the whole screen, so saves from the old smaller map can't load
 
 # Windows, in the order Tab cycles through them (after the "map" stop)
-WINDOW_ORDER = ["character", "room", "equipment", "inventory", "materials", "crafting", "levelup", "items", "loot", "shop", "attack"]
+WINDOW_ORDER = ["character", "room", "equipment", "inventory", "materials", "crafting", "levelup", "items", "loot", "shop"]
 WINDOW_TITLES = {"character": "Character", "room": "Room", "equipment": "Equipment", "materials": "Pouch", "loot": "Loot Table",
                  "inventory": "Inventory", "levelup": "Level Up", "items": "Items Here", "crafting": "Crafting",
-                 "shop": "The Gray Peddler", "attack": "Attack which?"}
+                 "shop": "The Gray Peddler"}
 WINDOW_HOTKEY = {"character": "character", "room": "room", "equipment": "equipment", "materials": "materials", "loot": "loot_table",
-                 "inventory": "inventory", "levelup": "level_up", "items": "interact", "crafting": "crafting", "shop": "interact",
-                 "attack": "interact"}
-LIST_WINDOWS = {"equipment", "inventory", "levelup", "items", "loot", "crafting", "shop", "attack"}  # windows that take arrows/Enter when focused
-OPENED_BY_INTERACT = ("items", "shop", "attack")  # windows the interact key opens on what you face, not with a hotkey of their own
+                 "inventory": "inventory", "levelup": "level_up", "items": "interact", "crafting": "crafting", "shop": "interact"}
+LIST_WINDOWS = {"equipment", "inventory", "levelup", "items", "loot", "crafting", "shop"}  # windows that take arrows/Enter when focused
+OPENED_BY_INTERACT = ("items", "shop")  # windows the interact key opens on what you face, not with a hotkey of their own
 SHOP_TABS = ["Buy", "Sell"]
 
 PAUSE_ROWS = [("toggle", "Save on Exit"), ("toggle", "Generate Room"), ("toggle", "Mini HUD"),
@@ -127,7 +127,7 @@ DOOR_SHADE_MOST = 0.45  # doors are never forgotten: they take the same falloff,
 WALL_DENSITIES = [round(0.15 + 0.05 * step, 2) for step in range(13)]
 INVENTORY_ROWS = 2  # rows the Inventory window shows; a Backpack's row is reached by arrowing down (it scrolls)
 EQUIP_ACTIONS = 1       # actions to put one item on or take one off (a swap is both); faster with more speed
-CRAFT_TURN_MS = 150  # while crafting, one turn passes this often, so you can watch enemies move in
+CRAFT_TURN_MS = 1000    # how long one crafting turn takes (a recipe's turns are counted in these)
 CRAFT_MORE = 5       # Shift+Enter crafts up to this many in a row
 # A Glowrock set on the floor lights the tiles around it, fading out to GLOW_RADIUS tiles away. Brightness is 0..1
 # (1 is the middle of your own light): GLOW_BRIGHTNESS on the rock's tile, a third less beside it, nothing at the edge. Your
@@ -416,6 +416,7 @@ class gameManager():
         self.unsealedKills = 0         # Unsealed you killed on this floor (relics.SEALED_PATTERN_KILLS of them seals it)
         self.unsealedBanished = False  # you did: they all died and no more come on this floor
         self.worldTurn = 0             # every turn of the run, saved: the clock dead bodies rot by (bodies.py)
+        realtime.start(self)           # the run's clock: gameTime, when units, you and the world act next
 
         self.resetSession()
         self.messageBools["escapeMessage"] = True
@@ -434,6 +435,10 @@ class gameManager():
         self.sound.setCity(self.proportion == metropolis.METROPOLIS)  # (a run loaded in a city starts on its music)
         self.sound.playGameTheme()  # and the quiet in-game music comes in
         self.enemyMove = False
+        self.queuedKey = None  # a key pressed before your last action was done: it happens once you're ready (realtime.py)
+        self.queuedFromHolding = False  # that key came from holding it down: letting go drops it
+        self.queuedWhileAiming = False  # it was pressed while aiming a throw (it throws): it only plays if you still are
+        self.heldInteract = None  # the interact key press you're holding down: used again each time you're ready
 
         self.swap = None  # an equipment swap waiting for Enter (see startSwap)
         self.inventoryScroll = 0  # the Inventory window's top row (see scrollInventory)
@@ -549,6 +554,8 @@ class gameManager():
         self.patienceMs = 0  # any key breaks your patience
         if repeat and (self.rebinding is not None or not self.isRepeatable(event.key)):
             return  # a held key repeating: ignored unless it's one that should repeat
+        if repeat and self.scene == "playing" and self.isAction(event.key, "interact"):
+            return  # (holding interact is handled by repeatHeldInteract, not the keyboard's repeats)
         self.change = True
         if self.scene == "title":
             return self.onTitleKey(event.key)
@@ -567,9 +574,92 @@ class gameManager():
                 self.autoPlay = None
                 self.console.write("good", "Stopped: your turn again")
             return
-        if self.throwing is not None:  # aiming a throw: arrows move the target, Enter throws, Esc puts it away
+        aiming = self.throwing is not None
+        if not aiming and self.isAction(event.key, "interact"):
+            self.heldInteract = event  # (kept using while you hold it: repeatHeldInteract)
+        if not realtime.playerReady(self) and self.spendsAction(event, aiming):
+            self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
+            self.queuedFromHolding = repeat
+            self.queuedWhileAiming = aiming
+            return
+        if aiming:  # aiming a throw: arrows move the target, Enter throws, Esc puts it away
             return self.onThrowKey(event.key)
+        self.onPlayKey(event)
 
+    def spendsAction(self, event, aiming):
+        """Would this key spend an action (so it has to wait while you're busy with the last one)? Moving on the
+        map, interacting, Wait, Enter (doors, using and equipping items), dropping a glowrock and throwing do.
+        Everything else (Tab, the window hotkeys, moving through a window's list, turning, aiming, Esc) costs
+        nothing and happens at once, even mid-action."""
+        enter = event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+        if aiming:
+            return enter or (self.throwing == PITCH_BOLT and self.isAction(event.key, "pitch_bolt"))
+        if self.isAction(event.key, "cycle") or (self.cycleHeld and self.direction(event.key) is not None):
+            return False
+        if any(windowId not in OPENED_BY_INTERACT and self.isAction(event.key, WINDOW_HOTKEY[windowId])
+               for windowId in WINDOW_ORDER):
+            return False
+        if enter:
+            dropping = event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT) and self.focus in ("inventory", "equipment")
+            return not dropping and self.focus not in ("crafting", "shop")
+        if self.isAction(event.key, "interact"):
+            return not (self.focus == "shop" and "shop" in self.openWindows)  # (buying and selling are free)
+        if self.direction(event.key) is not None:
+            return not (self.aim or self.rotate or self.focus in LIST_WINDOWS)  # (only a step on the map)
+        return self.isAction(event.key, "wait") or self.isAction(event.key, "drop_glowrock")
+
+    def playQueuedKey(self):
+        """A key pressed while you were still busy happens now that you're ready (unless you've stopped playing
+        meanwhile: paused or crafting, or started or stopped aiming a throw)."""
+        if self.queuedKey is None or not realtime.playerReady(self):
+            return
+        event, self.queuedKey = self.queuedKey, None
+        aiming = self.throwing is not None
+        if self.pausePage is not None or self.crafting is not None or self.console.open or aiming != self.queuedWhileAiming:
+            return
+        self.change = True
+        if aiming:
+            self.onThrowKey(event.key)
+        else:
+            self.onPlayKey(event)
+
+    def holdingInteract(self):
+        """Is the interact key held down right now?"""
+        return self.heldInteract is not None and self.heldInteract.key in self.keysHeld
+
+    def repeatHeldInteract(self):
+        """Holding interact keeps swinging at what you face, once each time you're ready. You can walk and turn
+        while holding it: it skips whatever isn't worth a swing (worthHolding) and picks up again at the next wall
+        or enemy you face."""
+        if not self.holdingInteract() or self.queuedKey is not None or self.enemyMove or not realtime.playerReady(self):
+            return
+        if self.pausePage is not None or self.crafting is not None or self.throwing is not None or self.console.open:
+            return
+        self.setLookPosition()  # (you may have just turned or stepped)
+        if not self.worthHolding():
+            return
+        self.change = True
+        self.onPlayKey(self.heldInteract)
+
+    def worthHolding(self):
+        """Is what you face worth another swing of a held interact? Walls, enemies, plants and goblin camp pieces
+        (and with Ctrl, floor to dig or a plant you're stuck in). Not bare floor, shops, followers, chests or holes:
+        those would waste your time or pop up again and again (a fresh press still uses them)."""
+        if self.focus == "shop":
+            return False  # (there, interact buys)
+        look = self.PlayerLookPosition
+        if self.heldInteract.mod & pygame.KMOD_CTRL:
+            return self.stuckIn() is not None or digging.canDig(self, look)
+        tile = self.grid.get(look)
+        if tile is None:
+            return False
+        if tile[0] == 5:
+            forced = self.heldInteract.mod & pygame.KMOD_SHIFT
+            return forced or not (followers.isFollower(tile[2]) or cityshops.isTrader(tile[2]))
+        return tile[0] in (2, 8, expansion.CAMP)
+
+    def onPlayKey(self, event):
+        """A key while playing: windows, moving, interacting, waiting..."""
         if event.key == pygame.K_ESCAPE:
             return self.onEscape()
         if self.isAction(event.key, "cycle"):
@@ -597,8 +687,6 @@ class gameManager():
                 return self.shopEnter(everything=bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)))
             return self.onEnter()
         if self.isAction(event.key, "interact"):
-            if self.focus == "attack" and "attack" in self.openWindows:  # interact again hits the one marked
-                return self.onWindowEnter("attack")
             if self.focus == "shop" and "shop" in self.openWindows:
                 # in a shop, interact buys or sells (Ctrl + interact sells every whole lot of a material)
                 return self.shopEnter(everything=bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)))
@@ -617,14 +705,15 @@ class gameManager():
             self.startPitchBolt()
 
     def waitTurn(self):
-        """The Wait hotkey (Space): you do nothing, and it spends your action like a step would, so the world
-        takes its turn."""
+        """The Wait hotkey (Space): you stand still for as long as a step would take."""
         self.enemyMove = True
 
     def onKeyUp(self, event):
         self.keysHeld.discard(event.key)
         if self.scene != "playing":
             return
+        if self.queuedFromHolding and self.queuedKey is not None and self.queuedKey.key == event.key:
+            self.queuedKey = None  # let go of a held key: it stops at once (no last dig or step after you let go)
         if self.isAction(event.key, "cycle"):
             if self.cycleHeld and not self.cycleUsed and self.pausePage is None:
                 if self.focus == "shop":  # in the shop, Tab switches between Buy and Sell
@@ -891,8 +980,7 @@ class gameManager():
             self.windowSel["equipment"] = keys.index(slots[max(0, min(len(slots) - 1, at + dy))])
             return
         count = {"equipment": len(self.player.equipment), "levelup": len(self.player.attributes),
-                 "items": len(self.roomItems) if self.roomItems else 0,
-                 "attack": len((getattr(self, "attackChoice", None) or {}).get("units", []))}[self.focus]
+                 "items": len(self.roomItems) if self.roomItems else 0}[self.focus]
         self.windowSel[self.focus] = max(0, min(count - 1, self.windowSel[self.focus] + dy))
 
     def onWindowEnter(self, windowId):
@@ -946,8 +1034,6 @@ class gameManager():
             self.startCrafting(1)
         elif windowId == "shop":
             self.shopEnter()
-        elif windowId == "attack":
-            self.attackChosen(index)
 
     # ---------------------------------------------------------------- dropping
     # Ctrl+Enter (or Alt+Enter) on an item in the Inventory or Equipment window drops it in a pile at your feet
@@ -1130,11 +1216,9 @@ class gameManager():
     # (the old one takes its place in the inventory), Esc cancels. Arrows only move between the slots it fits.
 
     def spendActions(self, actions):
-        """Spends your actions (moving, attacking, equipping...). Each time this turn's actions run out, the
-        world takes its turn. More speed (from DEX) now and then gives you an extra action before it does."""
-        for _ in range(actions):
-            if self.player.spendAction():
-                self.enemyTurn()
+        """Spends your actions (moving, attacking, equipping...): you can't act again until they're done. Each
+        takes realtime.ACTION_MS, less with more speed (from DEX)."""
+        self.playerReadyAt = self.gameTime + actions * realtime.cooldown(self.player.getSpeed())
         self.change = True
 
     def startSwap(self, inventoryIndex):
@@ -1284,7 +1368,7 @@ class gameManager():
         if recipe.kind not in ("material", "item", "potion"):
             times = 1
         self.crafting = {"recipe": recipe, "times": times, "done": 0, "turn": 0,
-                         "next": pygame.time.get_ticks() + CRAFT_TURN_MS}
+                         "health": self.player.getCurrentHealth(), "next": self.gameTime + CRAFT_TURN_MS}
         self.craftMessage = ""
 
     def stopCrafting(self, message):
@@ -1342,20 +1426,22 @@ class gameManager():
         self.addPopup("The floor gives way", self.playerPositionFlat)
         self.change = True
 
-    def stepCrafting(self, now):
-        """Called every frame: while crafting, one turn passes every CRAFT_TURN_MS (enemies move each turn).
-        Getting hurt stops the craft. Materials are only spent when an item finishes."""
+    def stepCrafting(self):
+        """Each world turn while crafting (worldTick): getting hurt stops the craft, and every CRAFT_TURN_MS a turn of
+        work on it is done. Materials are only spent when an item finishes."""
         craft = self.crafting
-        if craft is None or now < craft["next"]:
+        if craft is None:
             return
         recipe = craft["recipe"]
-        craft["next"] = now + CRAFT_TURN_MS
-        healthBefore = self.player.getCurrentHealth()
-        self.enemyTurn()
+        healthBefore = craft.get("health", self.player.getCurrentHealth())
+        craft["health"] = self.player.getCurrentHealth()
         self.change = True
         if self.player.getCurrentHealth() < healthBefore:
             self.stopCrafting(f"You were hit! {recipe.name} wasn't finished")
             return
+        if self.gameTime < craft.setdefault("next", self.gameTime):
+            return
+        craft["next"] += CRAFT_TURN_MS
         craft["turn"] += 1
         if craft["turn"] < recipe.turns:
             return
@@ -1813,12 +1899,8 @@ class gameManager():
         elif tile[0] == 5 and cityshops.isTrader(tile[2]) and not forceAttack:  # the Gray Peddler or a city merchant: its shop
             self.openShop(target)
             return
-        elif tile[0] == 5 and len(occupancy.unitsAt(self, target)) > 1:  # two on the space: you choose which to hit
-            self.attackChoice = {"spot": target, "units": occupancy.unitsAt(self, target)}
-            self.openWindow("attack")
-            return  # (choosing takes no turn)
-        elif tile[0] == 5:  # enemy
-            self.attackUnit(target, tile[2])
+        elif tile[0] == 5:  # an enemy (two on the space: you hit either one, evenly)
+            self.attackUnit(target, rand.choice(occupancy.unitsAt(self, target)))
         elif tile[0] in (3, 9):  # a chest or an item pile
             if self.roomItems is not None:
                 self.openWindow("items")
@@ -1855,19 +1937,6 @@ class gameManager():
                 return
         if dealt > 0 and self.player.hasEffect("molten"):  # the Molten Blade
             self.fireEnemy(target, relics.MOLTEN_FIRE, igniteChance=relics.MOLTEN_IGNITE_CHANCE, byPlayer=True, unit=enemy)
-
-    def attackChosen(self, index):
-        """In the Attack which? window, you picked one (index) of the two on the space: you hit it (if it's still
-        there), and the window closes."""
-        choice = getattr(self, "attackChoice", None)
-        self.closeWindow("attack")
-        self.attackChoice = None
-        if not choice or index >= len(choice["units"]):
-            return
-        enemy = choice["units"][index]
-        if enemy in occupancy.unitsAt(self, choice["spot"]):
-            self.attackUnit(choice["spot"], enemy)
-            self.enemyMove = True
 
     # ------------------------------------------------------------------ loot
 
@@ -3471,7 +3540,7 @@ class gameManager():
             self.inFlight.append(shot)
             if effect == "Pitch":
                 self.startGlide(self.playerPositionFlat, self.shotSpot(shot), shot)
-        self.enemyMove = True  # throwing takes your turn
+        self.enemyMove = True  # throwing takes an action
 
     def land(self, shot):
         """A thrown potion hits the ground. The splash is worked out now, so enemies that moved in are caught."""
@@ -4175,6 +4244,13 @@ class gameManager():
         self.change = True
 
     def enemyTurn(self):
+        """A turn's worth of time passes (realtime.ACTION_MS): units act as their times come up, and the world takes
+        its turn."""
+        realtime.advance(self, realtime.ACTION_MS)
+
+    def worldTick(self):
+        """The world's turn, every realtime.ACTION_MS: units act (those whose time has come), and fire, blood,
+        plants, buffs, floor events and the floors near you all step."""
         self.turnCount += 1
         self.worldTurn = getattr(self, "worldTurn", 0) + 1
         self.uncoverBodies()
@@ -4214,7 +4290,9 @@ class gameManager():
                 self.EnemyPositions.add(addPosition)
             else:
                 self.addUnsealed = False
+        self.starveGrubs()
         livingfloors.simulate(self)  # the floors near you take their turn too
+        self.stepCrafting()
 
     def growthOffset(self, growTurns):
         """Which turn of every growTurns this floor's plants grow on: each floor its own (by its number, and a works
@@ -4267,6 +4345,7 @@ class gameManager():
         camps, burning, Demise, blood, floor event and plants. Nothing that's only round you."""
         livingfloors.arrive(self)
         self.MoveEnemies()
+        self.starveGrubs()
         queen.stepCourt(self)
         expansion.stepCamp(self)
         self.stepBurning()
@@ -4274,6 +4353,11 @@ class gameManager():
         self.stepBlood()
         self.stepFloorEvent()
         self.stepPlants()
+
+    def starveGrubs(self):
+        """A farm floor's Dew Grubs go hungry, a turn at a time."""
+        if mineshafts.onSideFloor(self):
+            dwellerfarming.starveTurn(self)
 
     def MoveEnemies(self):
         listOfNewPositions = set()
@@ -4317,8 +4401,6 @@ class gameManager():
         self.EnemyPositions = {p for p in listOfNewPositions if self.grid[p][0] == 5 and len(self.grid[p]) > 2
                                and (not self.isBig(self.grid[p][2]) or self.grid[p][2].anchor == p)}
         self.movedEnemies = set()
-        if mineshafts.onSideFloor(self):  # a farm floor's Dew Grubs go hungry
-            dwellerfarming.starveTurn(self)
 
 
     def unitTurn(self, position, currentEnemy, organizerContext, campContext):
@@ -4328,8 +4410,10 @@ class gameManager():
         for action in range(self.enemyActions(currentEnemy)):
             if not occupancy.lift(self, position, currentEnemy):
                 break  # it died (or something took its place) during its first action
-            before = position
+            before, unitBefore = position, currentEnemy
             position, currentEnemy = self.enemyAct(position, currentEnemy, organizerContext, campContext)
+            if currentEnemy is not unitBefore:  # it became something else (a Royal Pupa hatching): same clock
+                currentEnemy.readyAt = getattr(unitBefore, "readyAt", None)
             if livingfloors.leaving(currentEnemy):
                 return None
             self.faceToward(currentEnemy, before, position)
@@ -4337,15 +4421,10 @@ class gameManager():
         return position
 
     def enemyActions(self, enemy):
-        """How many actions an enemy takes this turn: its speed goes into a pool, and it acts once for each
-        whole action there (the rest carries over)."""
-        speed = getattr(enemy, "speed", 1)
-        if speed == 2:  # saved before speed counted, when the quick ones had 2 (now enemies.FAST)
-            speed = enemy.speed = enemies.FAST
-        pool = getattr(enemy, "actionPool", 0.0) + speed
-        actions = int(pool)
-        enemy.actionPool = pool - actions
-        return actions
+        """How many actions an enemy takes now: one each time its own clock comes up (realtime.actionsDue)."""
+        if getattr(enemy, "speed", 1) == 2:  # saved before speed counted, when the quick ones had 2 (now enemies.FAST)
+            enemy.speed = enemies.FAST
+        return realtime.actionsDue(self, enemy)
 
     def enemyAct(self, i, currentEnemy, organizerContext, campContext):
         """One action for the enemy at i (already lifted off its tile). Returns (where it ends up, the enemy)."""
@@ -4547,6 +4626,7 @@ class gameManager():
             "unsealedKills": self.unsealedKills,
             "unsealedBanished": self.unsealedBanished,
             "worldTurn": self.worldTurn,
+            "clock": (self.gameTime, self.nextStep, self.nextWorldTick, self.playerReadyAt),
             "floorEvents": self.floorEvents,
             "motherlodes": self.motherlodes,
             "camps": self.camps,
@@ -4585,6 +4665,10 @@ class gameManager():
             self.fallen = data.get("fallen", {})
             self.memoryFade = data.get("memoryFade", {})
             self.floorCracks = data.get("floorCracks", {})
+            if "clock" in data:
+                self.gameTime, self.nextStep, self.nextWorldTick, self.playerReadyAt = data["clock"]
+            else:  # (saved before real time)
+                realtime.start(self)
             self.scorchedDoors = data.get("scorchedDoors", {})
             self.wallLamps = data.get("wallLamps", {})
             self.trackStarts = data.get("trackStarts", set())
@@ -4724,7 +4808,7 @@ class gameManager():
         if windowId == "character":
             minDamage, maxDamage = self.player.getMinMaxDamage()
             spec["rows"] = [("Health", f"{self.player.getCurrentHealth()} / {self.player.getMaxHealth()}"),
-                            ("Actions", f"{getattr(self.player, 'actionsSpent', 0)} / {getattr(self.player, 'actionsAllowed', 1)}"),
+                            ("Action Time", f"{realtime.cooldown(self.player.getSpeed()):.0f} ms"),
                             ("AC", self.player.damageReduction()),
                             ("Evasion", f"{self.player.evasion() * 100:.1f}%"), ("Clean Dodge", f"{self.player.cleanDodge() * 100:.0f}%"),
                             ("Fire Resist", self.player.fireResistance()),
@@ -4761,8 +4845,6 @@ class gameManager():
                 spec["preview"] = self.levelUpPreview(names[min(self.windowSel["levelup"], len(names) - 1)])
         elif windowId == "items":
             spec["rows"] = [(f"Slot {i + 1}", item.name) for i, item in enumerate(self.roomItems or [])]
-        elif windowId == "attack":
-            spec["rows"] = [(unit.name, "") for unit in (getattr(self, "attackChoice", None) or {}).get("units", [])]
         elif windowId == "materials":
             spec["kind"] = "sections"
             sections = [{"title": None, "rows": [("Gold", self.player.gold, (226, 181, 68))], "note": "Gold also pays for leveling up"}]
@@ -5150,7 +5232,7 @@ class gameManager():
 
     def RunGame(self):
         while self.running:
-            self.clock.tick(FPS)
+            frameMs = self.clock.tick(FPS)
             self.sound.setCity(self.scene == "playing" and self.proportion == metropolis.METROPOLIS)  # the city's own music
             self.sound.update()
 
@@ -5187,19 +5269,22 @@ class gameManager():
                 break
             if self.scene != "playing":  # "Quit to Title" was chosen
                 continue
+            self.playQueuedKey()  # (with the other keys: before you're marked on the map, so you're drawn where you step)
+            self.repeatHeldInteract()
 
             if "items" in self.openWindows and self.getItemsFromGrid() is None:
                 self.closeWindow("items")
 
             self.grid[self.playerPositionFlat][0] = 1
 
-            self.stepCrafting(pygame.time.get_ticks())
             self.stepAutoPlay(pygame.time.get_ticks())
             self.stepPatience(pygame.time.get_ticks())
 
             if self.enemyMove:
                 self.spendActions(1)
                 self.enemyMove = False
+            if realtime.isRunning(self):
+                realtime.advance(self, min(frameMs, realtime.MAX_FRAME_MS))
 
             if self.currentLocation[0] == expansion.HOLE:  # you stepped on a hole, or the floor broke under you
                 self.change = True

@@ -49,7 +49,7 @@ CHEST_RELICS = [
 RELIC_CHEST_CHANCE = 0.25  # chance that a floor has one relic chest (if any relic can appear there)
 
 # What each effect does, in a few words (shown in the Character window and on item descriptions)
-LIGHTNING_SPEED = 2  # Lightning Vambraces: added to your speed (actions each turn)
+LIGHTNING_SPEED = 2  # Lightning Vambraces: added to your speed (how quickly you act)
 PHEROMONE_SPEED = 0.5  # Pheromone Crown: added to your speed
 DARKVISION_RANGE = 12  # Potion Of Darkvision: how far you see without light
 MOLTEN_FIRE = 2              # Molten Blade: fire damage added to every hit...

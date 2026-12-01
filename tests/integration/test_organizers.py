@@ -102,7 +102,7 @@ class BuildingTests(unittest.TestCase):
 
     def runUntilBuilt(self, organizer, turns=400):
         for _ in range(turns):
-            self.game.MoveEnemies()
+            self.game.enemyTurn()
             if organizer.built:
                 return
 
@@ -132,7 +132,7 @@ class BuildingTests(unittest.TestCase):
         plantOrganizer = addOrganizer(self.game, self.center, enemies.PlantOrganizer)
         sown = False
         for _ in range(400):
-            self.game.MoveEnemies()
+            self.game.enemyTurn()
             if any(organizers.isDemise(tile) for tile in self.game.grid.values()):
                 sown = True
                 break

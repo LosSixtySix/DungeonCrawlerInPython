@@ -1,5 +1,5 @@
 """Fighting over a space two units share (occupancy.py): enemies hit the one with the lowest HP, area damage hits
-everyone there, and you choose which to hit in the Attack which? window.
+everyone there, and your swing hits either one, evenly.
 
 Integration tests; the rest are in tests/acceptance/test_shared_fighting.py."""
 import random

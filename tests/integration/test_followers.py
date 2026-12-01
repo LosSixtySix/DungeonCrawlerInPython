@@ -76,6 +76,7 @@ class ConvertingTests(CrownTest):
         self.standAt(30, 30)
         citizen = self.addDweller(enemies.DwellerCitizen, 31, 30)
         citizen.work = "dew"
+        citizen.speed = 0  # (it stays beside you)
         self.wear()
         with mock.patch.object(followers, "CONVERT_CHANCE", 1):
             self.game.enemyTurn()

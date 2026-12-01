@@ -61,7 +61,7 @@ class FireGiantTest(unittest.TestCase):
         turnsItMoved = turnsItHitYou = 0
         for _ in range(60):
             damageBefore, anchorBefore = game.player.damageTaken, giant.anchor
-            game.MoveEnemies()
+            game.enemyTurn()
             self.assertGiantsAreWhole(game)
             turnsItMoved += giant.anchor != anchorBefore
             turnsItHitYou += game.player.damageTaken > damageBefore
@@ -104,7 +104,7 @@ class FireGiantTest(unittest.TestCase):
             game.EnemyPositions = {anchor}
             game.playerPositionFlat = anchor + 1 + distance  # to the right of its right-hand column
             game.player.damageTaken = 0
-            giant.actionPool = 0.99
+            giant.readyAt = None  # (its time to act has come)
             game.MoveEnemies()
             self.assertEqual(game.player.damageTaken > 0, shouldHit, f"player {distance} tiles away")
             game.liftGiant(game.grid, giant)

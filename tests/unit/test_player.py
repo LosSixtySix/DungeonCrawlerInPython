@@ -64,10 +64,9 @@ class NewPlayerTests(unittest.TestCase):
         self.assertEqual(player.getMinMaxDamage(), (0, 1))
         self.assertEqual(player.getWallDamage(), 1)
 
-    def test_a_new_player_gets_exactly_one_action_a_turn(self):
+    def test_a_new_player_has_speed_one_and_no_evasion(self):
         player = PlayerClass()
         self.assertEqual(player.getSpeed(), 1)
-        self.assertEqual(player.actionsAllowed, 1)
         self.assertEqual(player.evasion(), 0)
         self.assertEqual(player.cleanDodge(), playerClass.CLEAN_DODGE_BASE)
 
@@ -121,34 +120,6 @@ class LevelUpTests(unittest.TestCase):
         player.levelUp("dexterity")
         self.assertAlmostEqual(player.getSpeed(), 1 + 4 * playerClass.SPEED_PER_DEX_BONUS)
         self.assertAlmostEqual(player.evasion(), 4 * playerClass.EVASION_PER_DEX_BONUS)
-
-
-class ActionTests(unittest.TestCase):
-    """Actions each turn, and how fractional speed builds up into extra actions."""
-
-    def test_with_one_action_every_action_ends_the_turn(self):
-        player = PlayerClass()
-        for _ in range(5):
-            self.assertTrue(player.spendAction())
-
-    def test_lightning_speed_gives_three_actions_a_turn(self):
-        player = PlayerClass()
-        player.equipment["Gloves"] = relics.make("lightning_vambraces")
-        player.startRound()
-        self.assertEqual(player.actionsAllowed, 3)
-        self.assertFalse(player.spendAction())
-        self.assertFalse(player.spendAction())
-        self.assertTrue(player.spendAction())
-
-    def test_fractional_speed_builds_into_an_extra_action(self):
-        player = PlayerClass()
-        player.attributeBonuses["dexterity"] = 25  # speed 1.25: one extra action every fourth turn
-        player.actionPool = 0.0
-        actionsPerTurn = []
-        for _ in range(4):
-            player.startRound()
-            actionsPerTurn.append(player.actionsAllowed)
-        self.assertEqual(actionsPerTurn, [1, 1, 1, 2])
 
 
 class EquipmentTests(unittest.TestCase):

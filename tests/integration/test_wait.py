@@ -1,12 +1,12 @@
-"""Waiting a turn (the Wait hotkey, Space by default: gameManager.waitTurn): you do nothing and the world takes its
-turn, as if you'd stepped.
+"""Waiting (the Wait hotkey, Space by default: gameManager.waitTurn): you stand still for as long as a step would
+take.
 
 Integration tests."""
 import unittest
 
 import pygame
 
-from cruel.core import settings
+from cruel.core import realtime, settings
 from tests.helpers.gamemanager import clearAround, keyDown, middleSpot, newGame, placePlayer
 
 
@@ -30,13 +30,9 @@ class WaitTests(WaitTest):
         self.assertEqual(settings.ACTION_LABELS["wait"], "Wait a Turn")
 
     def test_space_spends_your_action_and_you_stay_put(self):
-        self.game.player.startRound()
-        actionsAllowed = self.game.player.actionsAllowed
-        turn = self.game.turnCount
-        for _ in range(actionsAllowed):
-            keyDown(self.game, pygame.K_SPACE)
-            self.endFrame()
-        self.assertEqual(self.game.turnCount, turn + 1, "the world took its turn")
+        keyDown(self.game, pygame.K_SPACE)
+        self.endFrame()
+        self.assertEqual(self.game.playerReadyAt, self.game.gameTime + realtime.ACTION_MS, "busy for a step's time")
         self.assertEqual(self.game.playerPositionFlat, self.here)
 
     def test_it_waits_with_a_window_open_too(self):
@@ -50,8 +46,11 @@ class WaitTests(WaitTest):
         event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0)
         self.game.onKeyDown(event)
         self.endFrame()
-        self.game.onKeyDown(event)  # (held: the key repeating)
-        self.assertTrue(self.game.enemyMove)
+        self.game.onKeyDown(event)  # (held: the key repeating, before the first wait is over)
+        self.assertFalse(self.game.enemyMove)
+        realtime.advance(self.game, realtime.ACTION_MS)
+        self.game.playQueuedKey()
+        self.assertTrue(self.game.enemyMove, "it waits again once the first wait is done")
 
     def test_rebound_wait_follows_its_new_key(self):
         self.game.settings.rebind("wait", pygame.K_z)
