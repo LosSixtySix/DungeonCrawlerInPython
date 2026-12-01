@@ -159,6 +159,101 @@ class FloorCommandTests(ConsoleTestCase):
             self.assertIn(enemyId, enemyText)
 
 
+class SpawnTests(ConsoleTestCase):
+    """/spawn puts enemies on the nearest free spaces to you."""
+
+    def surroundWithWalls(self, radius=4):
+        """Stands you in the middle of the floor with walls all round you, radius tiles out each way."""
+        rowLength = self.game.rowLength
+        middle = self.game.centerTile()
+        support.placePlayer(self.game, middle)
+        for rowOffset in range(-radius, radius + 1):
+            for columnOffset in range(-radius, radius + 1):
+                spot = middle + rowOffset * rowLength + columnOffset
+                if spot != middle:
+                    self.game.grid[spot] = [2, 1, devconsole.wall.Wall()]
+                    self.game.EnemyPositions.discard(spot)
+        return middle
+
+    def enemyAt(self, spot):
+        tile = self.game.grid[spot]
+        return tile[2] if tile[0] == 5 else None
+
+    def test_an_enemy_appears_on_the_free_space_beside_you(self):
+        middle = self.surroundWithWalls()
+        self.game.grid[middle + 1] = [0, 1]
+        self.assertLastLineIs(self.type("/spawn goblin"), "good")
+        self.assertEqual(self.enemyAt(middle + 1).name, "Goblin")
+        self.assertIn(middle + 1, self.game.EnemyPositions)
+
+    def test_several_fill_the_nearest_spaces_you_could_walk_to(self):
+        """A corridor to your right, and a space closer as the crow flies but behind a wall: the corridor fills
+        first, nearest space first."""
+        middle = self.surroundWithWalls()
+        corridor = [middle + 1, middle + 2, middle + 3]
+        behindWall = middle - 2 * self.game.rowLength
+        for spot in corridor + [behindWall]:
+            self.game.grid[spot] = [0, 1]
+        self.assertLastLineIs(self.type("/spawn dire_rat 3"), "good")
+        for spot in corridor:
+            self.assertEqual(self.enemyAt(spot).name, "Dire Rat")
+        self.assertIsNone(self.enemyAt(behindWall))
+
+    def test_a_space_with_something_on_it_is_passed_over(self):
+        middle = self.surroundWithWalls()
+        self.game.grid[middle + 1] = [3, 1, []]
+        self.game.grid[middle + 2] = [0, 1]
+        self.type("/spawn goblin")
+        self.assertIsNone(self.enemyAt(middle + 1))
+        self.assertEqual(self.enemyAt(middle + 2).name, "Goblin")
+
+    def test_a_giant_gets_the_nearest_space_its_whole_body_fits(self):
+        middle = self.surroundWithWalls()
+        rowLength = self.game.rowLength
+        room = [middle + rowOffset * rowLength + columnOffset for rowOffset in range(-2, 3) for columnOffset in range(1, 4)]
+        for spot in room:
+            self.game.grid[spot] = [0, 1]
+        self.game.grid[middle + 1] = [0, 1]
+        self.assertLastLineIs(self.type("/spawn fire_giant"), "good")
+        giant = self.enemyAt(middle + 1)
+        self.assertEqual(giant.name, "Fire Giant")
+        self.assertIn(giant.anchor, self.game.EnemyPositions)
+        for spot in self.game.footprint(giant.anchor, giant.size):
+            self.assertIs(self.enemyAt(spot), giant)
+
+    def test_walled_in_it_lands_on_the_nearest_free_space_as_the_crow_flies(self):
+        middle = self.surroundWithWalls()
+        rowLength = self.game.rowLength
+        near, far = middle - 5 * rowLength, middle + 7
+        for spot in (near, far):
+            self.game.grid[spot] = [0, 1]
+        self.assertLastLineIs(self.type("/spawn goblin"), "good")
+        self.assertEqual(self.enemyAt(near).name, "Goblin")
+        self.assertIsNone(self.enemyAt(far))
+
+    def test_with_no_room_on_the_floor_nothing_spawns(self):
+        for spot, tile in self.game.grid.items():
+            if tile[0] == 0 and spot != self.game.playerPositionFlat:
+                self.game.grid[spot] = [2, tile[1], devconsole.wall.Wall()]
+        enemiesBefore = set(self.game.EnemyPositions)
+        self.assertLastLineIs(self.type("/spawn goblin"), "error")
+        self.assertEqual(set(self.game.EnemyPositions), enemiesBefore)
+
+    def test_an_unknown_enemy_or_bad_amount_is_an_error(self):
+        enemiesBefore = set(self.game.EnemyPositions)
+        self.assertLastLineIs(self.type("/spawn dragon"), "error")
+        self.assertLastLineIs(self.type("/spawn goblin none"), "error")
+        self.assertLastLineIs(self.type("/spawn"), "error")
+        self.assertEqual(set(self.game.EnemyPositions), enemiesBefore)
+
+    def test_every_kind_of_enemy_can_be_spawned(self):
+        for enemyId in devconsole.enemyCatalog():
+            with self.subTest(enemy=enemyId):
+                self.game = support.newGame()
+                self.console = self.game.console
+                self.assertLastLineIs(self.type(f"/spawn {enemyId}"), "good")
+
+
 class AutofillTests(ConsoleTestCase):
     """Tab completion of commands and /give item ids."""
 
@@ -166,6 +261,11 @@ class AutofillTests(ConsoleTestCase):
         self.console.text = "/pat"
         self.console.autofill()
         self.assertEqual(self.console.text, "/patience ")
+
+    def test_tab_completes_an_enemy_id_after_spawn(self):
+        self.console.text = "/spawn fire_gi"
+        self.console.autofill()
+        self.assertEqual(self.console.text, "/spawn fire_giant ")
 
     def test_tab_completes_an_item_id_from_part_of_its_name(self):
         self.console.text = "/give stone_pi"

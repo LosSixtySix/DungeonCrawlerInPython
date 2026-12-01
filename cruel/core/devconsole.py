@@ -1,8 +1,10 @@
 import re
+from collections import deque
 
 import pygame
 
 from cruel.entities import enemies
+from cruel.world import dewgrubs
 from cruel.world import events
 from cruel.inventory import loot
 from cruel.inventory import recipes
@@ -23,6 +25,7 @@ with the other matches beside it. Tab fills in the match; pressing Tab again mov
 
 LOG_LIMIT = 400  # oldest lines are dropped past this many
 PLAY_TURN_MS = 150  # /play: how often a turn passes, unless a speed is given
+FLOOR, WALL = 0, 2  # grid tile kinds (see gamemanager)
 
 
 def snakeCase(name):
@@ -73,6 +76,7 @@ class DevConsole():
             "give": (self.cmdGive, "/give <id> [amount]", "Adds an item, material or gold (ids: /items). Also /additem"),
             "items": (self.cmdItems, "/items [filter]", "Lists every item id, or only those matching filter"),
             "enemy": (self.cmdEnemy, "/enemy", "Lists every kind of enemy and its id. Also /enemies"),
+            "spawn": (self.cmdSpawn, "/spawn <id> [amount]", "Puts enemies on the nearest free spaces to you (ids: /enemy)"),
             "peaceful": (self.cmdPeaceful, "/peaceful [on|off]", "Enemies ignore you and never attack (toggles with no word)"),
             "reveal": (self.cmdReveal, "/reveal [on|off]", "See the whole floor, enemies included (toggles with no word)"),
             "play": (self.cmdPlay, "/play [off|ms]", "Turns pass on their own so you can watch (Esc or /play stops; ms per turn, default 150)"),
@@ -89,7 +93,7 @@ class DevConsole():
         self.aliases = {"additem": "give", "add": "give", "enemies": "enemy", "item": "items", "aggro": "peaceful", "map": "reveal", "seeall": "reveal", "?": "help"}
         self.arguments = {"give": lambda: list(itemCatalog()), "peaceful": lambda: ["on", "off"],
                           "reveal": lambda: ["on", "off"], "play": lambda: ["off"],
-                          "event": lambda: list(events.EVENTS),
+                          "event": lambda: list(events.EVENTS), "spawn": lambda: list(enemyCatalog()),
                           "orefloor": lambda: list(oreFloorIds())}  # what autofill offers
         self.write("info", "Developer console. Type /help for the commands")
 
@@ -167,7 +171,7 @@ class DevConsole():
         options = self.arguments[name]()
         starts = [o for o in options if o.startswith(word)]
         inside = [o for o in options if word and word in o and o not in starts]  # "sword" still finds iron_sword
-        return [(f"{slash}{command} {o}" + (" " if name == "give" else ""), o) for o in starts + inside]
+        return [(f"{slash}{command} {o}" + (" " if name in ("give", "spawn") else ""), o) for o in starts + inside]
 
     def autofill(self):
         """Tab: fill in the best match, or, pressed again, swap it for the next one."""
@@ -272,6 +276,66 @@ class DevConsole():
             else:
                 self.write("error", f"+{added} {name} (inventory full)")
         self.gm.change = True
+
+    def cmdSpawn(self, args):
+        if not args:
+            self.write("error", "Usage: /spawn <id> [amount]")
+            return
+        enemyId = args[0].lower()
+        amount = 1
+        if len(args) > 1:
+            if not args[1].isdigit() or int(args[1]) < 1:
+                self.write("error", f"\"{args[1]}\" isn't an amount")
+                return
+            amount = int(args[1])
+        catalog = enemyCatalog()
+        if enemyId not in catalog:
+            self.write("error", f"No enemy \"{enemyId}\". Type /enemy to see the ids")
+            return
+        spawned = 0
+        for _ in range(amount):
+            if not self.spawnNearYou(catalog[enemyId]()):
+                break
+            spawned += 1
+        name = loot.displayName(catalog[enemyId]().name)
+        if spawned == amount:
+            self.write("good", f"Spawned {spawned} {name}")
+        else:
+            self.write("error", f"Spawned {spawned} {name} (no free space for the rest)")
+        self.gm.change = True
+
+    def spacesByDistance(self):
+        """Every space on the floor, nearest to you first: first the ones you could walk to, by how far you'd walk
+        (walls block the way; units and items don't), then the rest (walled off from you) as the crow flies."""
+        start = self.gm.playerPositionFlat
+        seen = {start}
+        waiting = deque([start])
+        while waiting:
+            position = waiting.popleft()
+            yield position
+            for neighbor in self.gm.neighbors(position):
+                if neighbor not in seen and self.gm.grid[neighbor][0] != WALL:
+                    seen.add(neighbor)
+                    waiting.append(neighbor)
+        rowLength = self.gm.rowLength
+        column, row = start % rowLength, start // rowLength
+        yield from sorted((position for position in self.gm.grid if position not in seen),
+                          key=lambda position: (position % rowLength - column) ** 2 + (position // rowLength - row) ** 2)
+
+    def spawnNearYou(self, enemy):
+        """Puts enemy on the nearest free space to you (a big one: the nearest spot its whole body fits, anchored
+        by its top-left tile). Returns False if there's no room anywhere on the floor."""
+        size = getattr(enemy, "size", 1)
+        for position in self.spacesByDistance():
+            if size > 1:
+                if self.gm.canFit(position, size):
+                    self.gm.putGiant(self.gm.grid, position, enemy)
+                    self.gm.EnemyPositions.add(position)
+                    return True
+            elif self.gm.grid[position][0] == FLOOR and position != self.gm.playerPositionFlat:
+                dewgrubs.placeUnit(self.gm, position, enemy)
+                return True
+        return False
 
     def makeItem(self, itemId, kind):
         if kind == "relic":
