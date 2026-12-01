@@ -42,6 +42,7 @@ from cruel.core import devconsole
 from cruel.core import updater
 from cruel.audio import sound
 from cruel.graphics import titlefog
+from cruel.graphics import walking
 from cruel.core.version import VERSION
 from cruel.core.settings import Settings, HOTKEY_ACTIONS, FIXED_KEYS, LIGHT_STYLES, VOLUME_STEP, MAP_ZOOMS
 from cruel.graphics.renderer import renderer, SWAY_FPS, FIRE_LIGHT_RADIUS
@@ -451,6 +452,8 @@ class gameManager():
         self.explosions = []  # landing bursts still playing: [landing, radius, effect, start ms] (a Pitch Bolt's starts when it arrives)
         self.glides = []      # Pitch Bolts gliding from one tile to another: {"from", "to", "start", "ms", "shot"} (see startGlide)
         self.arrows = []      # arrows flying, sticking or fading: {"from", "to", "start", "flightMs", "hit", "look"} (see startArrow)
+        self.walk = None      # the step you're drawn walking through (walking.Walk), or None while standing (see followWalk)
+        self.walkSteps = 0    # steps taken, so the walk's feet take turns
         self.animStep = -1    # which step of the flame/burst animation was last drawn
         self.blood = {}       # blood on the floor: {map position: amount, 0 to 1}
         self.bloodDry = {}
@@ -1220,6 +1223,36 @@ class gameManager():
         takes realtime.ACTION_MS, less with more speed (from DEX)."""
         self.playerReadyAt = self.gameTime + actions * realtime.cooldown(self.player.getSpeed())
         self.change = True
+
+    def isNextDoor(self, position, otherPosition):
+        """The two map positions are side by side or one above the other."""
+        if abs(position - otherPosition) == self.rowLength:
+            return True
+        return abs(position - otherPosition) == 1 and self.sameRow(position, otherPosition)
+
+    def followWalk(self, positionBefore):
+        """Once a frame, after your action: stepping onto a next-door tile starts a walk (walking.py) that lasts
+        until you can act again. While it lasts the picture and the camera move every frame; when it's over, or
+        you've been moved some other way (a fall, the stairs), you're drawn standing on your tile again."""
+        if self.playerPositionFlat != positionBefore and self.isNextDoor(positionBefore, self.playerPositionFlat):
+            self.walkSteps += 1
+            stepLength = self.playerReadyAt - self.gameTime
+            if stepLength <= 0:  # moved without spending an action: a step's usual time
+                stepLength = realtime.cooldown(self.player.getSpeed())
+            self.walk = walking.Walk(positionBefore, self.playerPositionFlat, self.gameTime, stepLength, self.walkSteps, self.rowLength)
+            self.overlayChange = True
+        elif self.walk is not None:
+            if self.walk.isOver(self.gameTime) or self.playerPositionFlat != self.walk.toPosition:
+                self.walk = None
+            self.overlayChange = True
+
+    def walkView(self):
+        """What the renderer needs to draw your walk: (columns, rows from your tile to the picture, walk frame), or
+        None while you're standing."""
+        if self.walk is None:
+            return None
+        columns, rows = self.walk.drawnOffset(self.gameTime)
+        return columns, rows, self.walk.frame(self.gameTime)
 
     def startSwap(self, inventoryIndex):
         item = self.player.inventory[inventoryIndex]
@@ -2757,6 +2790,7 @@ class gameManager():
         self.explosions = []
         self.glides = []
         self.arrows = []
+        self.walk = None  # a new floor: you're standing on it
         self.spurts = []
         self.flecks = []
         self.playerBloodSpot = None
@@ -5221,7 +5255,7 @@ class gameManager():
             darkSight=getattr(self, "darkSight", set()), sharedTiles=occupancy.sharedTiles(self),
             wallLamps=metropolis.wallLampsHere(self),
             memoryFade=self.memoryShades(), memoryFalloff=(FORGET_DISTANCE, FORGET_CURVE, DOOR_SHADE_MOST),
-            popups=self.popupView(), blood=self.blood, bloodDry = self.bloodDry, console=self.console.view(), worldTurn=self.worldTurn,
+            walk=self.walkView(), popups=self.popupView(), blood=self.blood, bloodDry = self.bloodDry, console=self.console.view(), worldTurn=self.worldTurn,
             smoke=self.smoke, zoom=self.settings.mapZoom, floorCracks=digging.crackStages(self),
             openOrder=[w for w in getattr(self, "openOrder", []) if w in self.openWindows])
 
@@ -5263,6 +5297,7 @@ class gameManager():
             self.setLookPosition()
             self.roomItems = self.getItemsFromGrid()
 
+            positionBefore = self.playerPositionFlat  # (to tell whether you stepped this frame: see followWalk)
             for event in pygame.event.get():
                 self.EventDispatcher.dispatch(event)
             if not self.running:
@@ -5283,6 +5318,7 @@ class gameManager():
             if self.enemyMove:
                 self.spendActions(1)
                 self.enemyMove = False
+            self.followWalk(positionBefore)
             if realtime.isRunning(self):
                 realtime.advance(self, min(frameMs, realtime.MAX_FRAME_MS))
 

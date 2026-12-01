@@ -41,6 +41,31 @@ class PlayingFrameTests(unittest.TestCase):
                       for pixelY in range(playerTile.top, playerTile.bottom)}
         self.assertGreater(len(tileColors), 1)  # the player sprite, not a flat floor tile
 
+    def test_walking_you_are_drawn_between_tiles_in_the_middle_of_the_screen(self):
+        self.game.grid[self.game.playerPositionFlat][0] = 1
+        self.game.gameTime = 5000
+        self.game.playerReadyAt = 5250
+        self.game.followWalk(self.game.playerPositionFlat - 1)  # (as if you'd just stepped right)
+        self.game.gameTime = 5125  # halfway there
+        self.game.draw()
+        playerTile = self.game.painter.tileOnScreen(self.game.playerPositionFlat)
+        screenWidth, _ = self.game.win.get_size()
+        halfTile = self.game.tileSize * self.game.painter.zoom // 2
+        self.assertLessEqual(abs(playerTile.centerx - halfTile - screenWidth // 2), self.game.painter.zoom)
+        self.assertTrue(self.game.painter.playerWalking)
+
+    def test_once_the_step_is_done_you_are_drawn_standing_on_your_tile(self):
+        self.game.grid[self.game.playerPositionFlat][0] = 1
+        self.game.gameTime = 5000
+        self.game.playerReadyAt = 5250
+        self.game.followWalk(self.game.playerPositionFlat - 1)
+        self.game.draw()
+        self.game.gameTime = 5250
+        self.game.followWalk(self.game.playerPositionFlat)
+        self.game.draw(overlayOnly=True)
+        self.assertFalse(self.game.painter.playerWalking)
+        self.assertEqual(self.game.painter.tileSigs[self.game.playerPositionFlat][6][1], False)  # repainted with you on it
+
     def test_standing_on_a_mineshaft_draws_you_like_standing_on_a_door(self):
         self.game.grid[self.game.playerPositionFlat] = [1, 1, metropolis.Mineshaft("mine")]  # (the shaft rides along under you)
         with mock.patch.object(renderer.renderer, "plantPicture", wraps=self.game.painter.plantPicture) as plantPicture:

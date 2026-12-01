@@ -17,7 +17,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     # Read-only files the game loads at runtime (found through paths.resourcePath), music included
-    datas=[('assets/Forgore.otf', 'assets'), ('assets/icon.png', 'assets'), ('assets/torchbearer.png', 'assets')] + MUSIC,
+    datas=[('assets/Forgore.otf', 'assets'), ('assets/icon.png', 'assets'), ('assets/torchbearer.png', 'assets'), ('assets/torchbearerWalk.png', 'assets')] + MUSIC,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
