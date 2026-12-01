@@ -581,6 +581,7 @@ class gameManager():
         if not aiming and self.isAction(event.key, "interact"):
             self.heldInteract = event  # (kept using while you hold it: repeatHeldInteract)
         if not realtime.playerReady(self) and self.spendsAction(event, aiming):
+            self.turnAtOnce(event, aiming)
             self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
             self.queuedFromHolding = repeat
             self.queuedWhileAiming = aiming
@@ -610,6 +611,13 @@ class gameManager():
         if self.direction(event.key) is not None:
             return not (self.aim or self.rotate or self.focus in LIST_WINDOWS)  # (only a step on the map)
         return self.isAction(event.key, "wait") or self.isAction(event.key, "drop_glowrock")
+
+    def turnAtOnce(self, event, aiming):
+        """A step pressed while you're busy (mid-walk, say) waits until you're ready, but you turn to face its way
+        straight away."""
+        move = None if aiming else self.direction(event.key)
+        if move is not None:
+            self.player.playerDirection = move[2]
 
     def playQueuedKey(self):
         """A key pressed while you were still busy happens now that you're ready (unless you've stopped playing

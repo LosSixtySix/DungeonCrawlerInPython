@@ -4,8 +4,10 @@ following, and you're drawn standing again once the step is done.
 Integration tests; the walk's own timing is in tests/unit/test_walking.py."""
 import unittest
 
+import pygame
+
 from cruel.core import realtime
-from tests.helpers.gamemanager import LEFT, RIGHT, standInOpenFloor
+from tests.helpers.gamemanager import LEFT, RIGHT, UP, keyDown, standInOpenFloor
 from tests.support import newGame, placePlayer
 
 
@@ -99,6 +101,33 @@ class StridingTests(WalkTest):
         self.step(columns=-1)
         columns, rows, _ = self.game.walkView()
         self.assertEqual((columns, rows), (1, 0))
+
+
+class TurningMidStepTests(WalkTest):
+    def test_pressing_another_way_mid_step_turns_you_at_once(self):
+        self.step()
+        keyDown(self.game, pygame.K_UP)
+        self.assertEqual(self.game.player.playerDirection, UP)
+
+    def test_the_step_you_are_in_still_ends_on_its_tile(self):
+        self.step()
+        keyDown(self.game, pygame.K_UP)
+        self.assertEqual(self.game.playerPositionFlat, self.start + 1)
+        self.assertEqual(self.game.walk.toPosition, self.start + 1)
+        self.assertEqual(self.game.walkView()[:2], (-1, 0))
+
+    def test_the_new_step_happens_once_you_are_ready(self):
+        self.step()
+        keyDown(self.game, pygame.K_UP)
+        self.game.gameTime = self.game.playerReadyAt
+        self.game.playQueuedKey()
+        self.assertEqual(self.game.playerPositionFlat, self.start + 1 - self.game.rowLength)
+
+    def test_aiming_a_throw_mid_step_does_not_turn_you(self):
+        self.step()
+        self.game.throwing = 0
+        self.game.turnAtOnce(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP, mod=0), aiming=True)
+        self.assertEqual(self.game.player.playerDirection, RIGHT)
 
 
 if __name__ == "__main__":
