@@ -32,7 +32,7 @@ class MinerTests(WorkTest):
         seam = self.wallAt(41, 30, wall.GoldWall)
         seam.hardness = dwellerwork.MINE_SWING - 2
         startingHp = seam.hp
-        dwellerwork.swing(self.game, self.spot(41, 30), miner)
+        dwellerwork.swing(self.game, self.spot(40, 30), self.spot(41, 30), miner)
         self.assertEqual(seam.hp, startingHp - seam.hardness)
 
     def test_it_goes_to_the_nearest_seam_it_can_reach(self):

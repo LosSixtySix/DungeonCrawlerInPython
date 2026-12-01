@@ -256,12 +256,14 @@ def mine(game, position, miner):
         return None
     if target not in game.neighbors(position):
         return walkTo(game, position, miner, target)
-    swing(game, target, miner)
+    swing(game, position, target, miner)
     return position
 
 
-def swing(game, target, miner):
-    """A miner hits the wall at target; once it breaks, what it gives goes in the miner's pockets."""
+def swing(game, position, target, miner):
+    """A miner at position hits the wall at target (turning to it); once it breaks, what it gives goes in the
+    miner's pockets."""
+    game.faceToward(miner, position, target)
     seam = game.grid[target][2]
     seam.takeDamage(MINE_SWING, game.tileSize)
     if seam.hp > 0:
