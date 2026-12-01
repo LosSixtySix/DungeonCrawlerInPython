@@ -56,6 +56,18 @@ class RendererHelperTests(unittest.TestCase):
         self.assertLessEqual(abs(playerTile.centerx - 400), 10)
         self.assertLessEqual(abs(playerTile.centery - 300), 10)
 
+    def test_while_walking_the_camera_follows_where_you_are_drawn(self):
+        playerSpot = 5 + 7 * self.painter.rowLength
+        self.painter.placeCamera(playerSpot, 1)
+        standingOffset = self.painter.mapOffset
+        self.painter.placeCamera(playerSpot, 1, walkShift=(-4, 0))
+        self.assertEqual(self.painter.mapOffset, (standingOffset[0] + 4, standingOffset[1]))
+
+    def test_the_walk_shift_is_in_whole_map_pixels(self):
+        self.assertEqual(self.painter.walkShift(None), (0, 0))
+        self.assertEqual(self.painter.walkShift((-0.44, 0.0, 0)), (-4, 0))
+        self.assertEqual(self.painter.walkShift((0.0, 1.0, 2)), (0, 10))
+
     def test_a_zoom_below_one_is_treated_as_one(self):
         view = self.painter.placeCamera(0, 0)
         self.assertEqual(self.painter.zoom, 1)

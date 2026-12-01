@@ -96,6 +96,7 @@ class renderer():
         self.zoom = 1            # how many screen pixels each map pixel takes (see placeCamera)
         self.viewOrigin = (0, 0) # where the zoomed view's top-left lands on the screen
         self.viewSurface = None  # the smaller picture the map is drawn on before it's scaled up (zoom above 1)
+        self.playerWalking = False  # you're walking between tiles: drawn over the map, not on your tile (see drawWalk)
         self.shades = {}  # (amount index, x parity, y parity) -> transparent tile Surface with the dither pattern
         self.sprites = {}  # chest / door pictures in the current theme's colors (see sprites.py)
         self.pitCache = {}  # (pit style, floor color) -> pit picture, made the first time it's needed
@@ -216,10 +217,11 @@ class renderer():
     def getCenterCartesian(self):
         return int(self.rowLength / 2), int(self.columnLength / 2)
 
-    def placeCamera(self, playerPosition, zoom):
+    def placeCamera(self, playerPosition, zoom, walkShift=(0, 0)):
         """Centers the map on the player and returns the surface to draw the map on. At zoom 1 that's the screen;
         above it, a smaller view (the screen size divided by the zoom) that draw() scales up afterwards, pixel for
-        pixel, so tiles stay crisp. Snaps a whole tile per step: the player's tile is always in the middle."""
+        pixel, so tiles stay crisp. The player's tile is in the middle; while you walk, walkShift (map pixels from
+        your tile to where you're drawn, see walkShift) moves the camera along with you."""
         self.zoom = max(1, int(zoom))
         W, H = self.screenWidth, self.screenHeight
         if self.zoom == 1:
@@ -233,8 +235,26 @@ class renderer():
             view.fill((0, 0, 0))
         self.viewOrigin = ((W - vw * self.zoom) // 2, (H - vh * self.zoom) // 2)
         px, py = (playerPosition % self.rowLength, playerPosition // self.rowLength) if playerPosition is not None else (0, 0)
-        self.mapOffset = (vw // 2 - self.tileSize // 2 - px * self.tileSize, vh // 2 - self.tileSize // 2 - py * self.tileSize)
+        shiftX, shiftY = walkShift
+        self.mapOffset = (vw // 2 - self.tileSize // 2 - px * self.tileSize - shiftX,
+                          vh // 2 - self.tileSize // 2 - py * self.tileSize - shiftY)
         return view
+
+    def walkShift(self, walk):
+        """(x, y) map pixels from your tile to where you're drawn walking, in whole map pixels; (0, 0) standing."""
+        if walk is None:
+            return 0, 0
+        columns, rows, _ = walk
+        return round(columns * self.tileSize), round(rows * self.tileSize)
+
+    def drawWalk(self, playerPosition, playerDirection, frame, walkShift):
+        """You, walking: the walk frame (or the standing picture, if the step just ended) over the map, walkShift
+        from your tile. Drawn on the view right after the map, so everything drawn over the map is drawn over you."""
+        pictures = self.sprites["playerWalk"][playerDirection]
+        picture = pictures[frame] if frame is not None else self.sprites["player"][playerDirection]
+        x = self.mapOffset[0] + (playerPosition % self.rowLength) * self.tileSize + walkShift[0]
+        y = self.mapOffset[1] + (playerPosition // self.rowLength) * self.tileSize + walkShift[1]
+        self.win.blit(picture, (x, y))
 
     def toScreen(self, x, y):
         """A point on the view (where the map is drawn) to where it ends up on the screen."""
@@ -277,7 +297,7 @@ class renderer():
              lightTime=0.0, lightStyle=None, lightOnly=False, popups=(), throws=None, blood=None,bloodDry = None, openOrder=(),
              console=None, glintOnly=False, fireLight=None, smoke=None, overlayOnly=False, memoryFade=None, wallLamps=None,
              memoryFalloff=None, zoom=1, glowLight=None, ownSight=None, darkSight=None, sharedTiles=None, worldTurn=0,
-             floorCracks=None):
+             floorCracks=None, walk=None):
         """Draws one game frame.
         hud: (health, maxHealth, gold, floor) or None to hide it.
         windows: list of window dicts (see drawWindow), drawn in order so the last one is on top.
@@ -297,6 +317,8 @@ class renderer():
         sharedTiles: {space: the second unit on it} (occupancy.py): two small units drawn smaller side by side, or a
         small unit over a giant's corner.
         floorCracks: {tile: 0-2} how cracked the floor tiles being dug look (digging.crackStages).
+        walk: (columns, rows, frame) while you're walking from one tile to the next (gameManager.walkView): you're
+        drawn that far from your tile in that walk frame, with the camera following, or None while you're standing.
         Returns (message finished fading?, {window id: pygame.Rect}) so the game manager can tell which
         window the mouse is over."""
         self.win.fill((0, 0, 0))  # past the floor's edges is black
@@ -316,6 +338,7 @@ class renderer():
         self.memoryFade = memoryFade or {}  # remembered tile -> how far it has faded to black, 0..1
         self.memoryFalloff = memoryFalloff  # (radius, curve, door darkest) for drawMemoryFalloff, or None
         self.smokeHere = smoke or {}  # Smoke Bomb smoke: whoever stands in it isn't drawn
+        self.playerWalking = walk is not None  # (your tile is drawn without you: you're drawn over the map, see drawWalk)
         light = self.lightShape(lightTime, lightStyle)
         if getattr(self, "drawnGrid", None) is not grid:  # a different floor (or the first frame): start over
             self.resetMap()
@@ -328,7 +351,7 @@ class renderer():
         if lightOnly:
             self.redrawLitTiles(*args)  # (every tile in view: that covers the animated ones too)
         elif glintOnly or overlayOnly:  # time moves on: twinkling ore, bonfire flames and the Unsealed keep moving
-            for i in set(getattr(self, "animatedTiles", ())) | set(getattr(self, "litVeins", ())):
+            for i in set(getattr(self, "animatedTiles", ())) | set(getattr(self, "litVeins", ())) | {playerPosition}:
                 self.refreshTile(*args[:1], i, *args[1:])
         else:
             self.renderScreen(*args)
@@ -343,8 +366,11 @@ class renderer():
         # Everything that sits on the map is drawn on the view, with the camera centered on the player, and then
         # the view is scaled up to the screen (at zoom 1 the view is just the screen).
         screen = self.win
-        self.win = self.placeCamera(playerPosition, zoom)
+        walkShift = self.walkShift(walk)
+        self.win = self.placeCamera(playerPosition, zoom, walkShift)
         self.win.blit(self.mapSurface, self.mapOffset)
+        if walk is not None:
+            self.drawWalk(playerPosition, player.playerDirection, walk[2], walkShift)
         self.drawMemoryFalloff(grid, playerPosition, self.aimDrawn)
         if throws is not None:
             self.drawThrows(throws)
@@ -1845,7 +1871,7 @@ class renderer():
         blood = self.blood.get(i) if self.blood else None
         extra = None
         if kind == 1:
-            extra = (playerDirection, getattr(obj, "look", None), getattr(obj, "kind", None), items.onlyGlowrocks(obj),
+            extra = (playerDirection, self.playerWalking, getattr(obj, "look", None), getattr(obj, "kind", None), items.onlyGlowrocks(obj),
                      self.bodyLook(bodies.bodyUnder(obj) or obj))
         elif kind == 2:
             glint = self.glintPhase(i, self.frameTicks) if not memorized and isinstance(obj, walls.OreVein) else None
@@ -2066,7 +2092,8 @@ class renderer():
                     self.blitPile(standingIn, x, y)
                 elif bodies.bodyUnder(standingIn) is not None:  # in a plant that grew over a body
                     self.blitPile(bodies.bodyUnder(standingIn), x, y)
-                self.mapSurface.blit(self.sprites["player"][playerDirection], (x * self.tileSize, y * self.tileSize))
+                if not self.playerWalking:  # (walking, you're drawn over the map: see drawWalk)
+                    self.mapSurface.blit(self.sprites["player"][playerDirection], (x * self.tileSize, y * self.tileSize))
                 if isinstance(standingIn, plants.Plant):  # in a plant: it's drawn over you, see-through (anything
                     #                                     else you stand on, like a door or a mineshaft, isn't drawn)
                     picture = self.plantPicture(standingIn)

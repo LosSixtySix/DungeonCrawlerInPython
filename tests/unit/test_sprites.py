@@ -189,6 +189,39 @@ class SurfaceTests(unittest.TestCase):
         flameX, flameY = flameSpot(sprites.makePlayer(LEFT, 10))
         self.assertLess(flameX, 5)
 
+    def test_the_player_has_every_walk_frame_for_every_facing(self):
+        for facing in sprites.PLAYER_TURNS:
+            frames = sprites.makePlayerWalk(facing, 10)
+            with self.subTest(facing=facing):
+                self.assertEqual(len(frames), sprites.WALK_FRAMES)
+                for frame in frames:
+                    self.assertEqual(frame.get_size(), (10, 10))
+
+    def test_the_walk_frames_are_the_sheet_s_frames_in_order(self):
+        standing, frames, _ = sprites.playerPictures()
+        self.assertEqual(len(frames), sprites.WALK_FRAMES)
+        for frame in frames:
+            self.assertEqual(frame.get_size(), (standing.get_height(), standing.get_height()))
+
+    def test_every_player_picture_is_cut_with_the_same_box(self):
+        standing, frames, box = sprites.playerPictures()
+        for picture in [standing] + frames:
+            self.assertTrue(box.contains(picture.get_bounding_rect()))
+
+    def test_a_shared_box_keeps_a_figure_in_the_same_place(self):
+        """Two frames of the same figure, one with a foot sticking out below: cut with one box, the figure lands on
+        the same pixels in both."""
+        figure = pygame.Surface((20, 20), pygame.SRCALPHA)
+        figure.fill((200, 40, 60, 255), pygame.Rect(0, 0, 20, 10))
+        withFoot = figure.copy()
+        withFoot.fill((90, 60, 40, 255), pygame.Rect(8, 10, 4, 6))
+        box = figure.get_bounding_rect().union(withFoot.get_bounding_rect())
+        plain, stepping = sprites.shrinkToTile(figure, 10, box), sprites.shrinkToTile(withFoot, 10, box)
+        for pixelY in range(10):
+            for pixelX in range(10):
+                if plain.get_at((pixelX, pixelY)).a:
+                    self.assertEqual(plain.get_at((pixelX, pixelY)), stepping.get_at((pixelX, pixelY)))
+
     def test_the_player_casts_a_shadow_down_and_to_the_right(self):
         tile = pygame.Surface((10, 10), pygame.SRCALPHA)
         tile.set_at((0, 0), (255, 0, 0, 255))
@@ -241,6 +274,7 @@ class BuildSpritesTests(unittest.TestCase):
                 pictures = sprites.buildSprites(theme.colors, 10)
                 self.assertEqual(len(pictures["chests"]), len(sprites.CHEST_COLORS))
                 self.assertEqual(set(pictures["player"]), set(sprites.PLAYER_TURNS))
+                self.assertEqual(set(pictures["playerWalk"]), set(sprites.PLAYER_TURNS))
                 self.assertEqual(set(pictures["enemies"]), set(sprites.ENEMY_SPRITES))
                 self.assertEqual(len(pictures["unsealed"]), sprites.SHARD_FRAMES)
                 self.assertEqual(set(pictures["plants"]), set(sprites.PLANT_SPRITES))

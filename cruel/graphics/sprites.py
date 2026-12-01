@@ -23,6 +23,9 @@ pictures recolor themselves on every floor.
 # The player: the Torchbearer, a drawn picture (assets/torchbearer.png) seen from straight above, FACING UP
 # (the torch flame points the way it faces). The other directions are rotations. It looks the same on every floor.
 PLAYER_PICTURE = "assets/torchbearer.png"
+# Its walk: a row of square frames, also facing up. 1 step, 2 pass, 3 step on the other foot, 4 pass (see walking.py)
+PLAYER_WALK_PICTURE = "assets/torchbearerWalk.png"
+WALK_FRAMES = 4
 # The game's facing numbers (0 left, 1 right, 2 up, 3 down) -> clockwise quarter turns from "up"
 PLAYER_TURNS = {2: 0, 1: 1, 3: 2, 0: 3}
 SOLID_ALPHA = 110  # shrinking blends edge pixels with the see-through around them; this see-through or less is dropped
@@ -941,11 +944,12 @@ def makeShadowed(rows, palette, tileSize):
     return surface
 
 
-def shrinkToTile(picture, tileSize):
-    """The drawn part of a picture (its see-through border cut away), shrunk to fit a tile without stretching
-    and centered on it. Each tile pixel is the average of the picture pixels it covers; edge pixels that end up
-    mostly see-through are dropped and the rest made solid, so the outline stays crisp."""
-    drawn = picture.subsurface(picture.get_bounding_rect()).copy()
+def shrinkToTile(picture, tileSize, box=None):
+    """The drawn part of a picture (box, or else its see-through border cut away), shrunk to fit a tile without
+    stretching and centered on it. Each tile pixel is the average of the picture pixels it covers; edge pixels that
+    end up mostly see-through are dropped and the rest made solid, so the outline stays crisp. Pictures of one
+    animation share a box, so the figure doesn't shift from frame to frame."""
+    drawn = picture.subsurface(box or picture.get_bounding_rect()).copy()
     scale = tileSize / max(drawn.get_size())
     width, height = max(1, round(drawn.get_width() * scale)), max(1, round(drawn.get_height() * scale))
     shrunk = pygame.transform.smoothscale(drawn.premul_alpha(), (width, height))
@@ -973,11 +977,32 @@ def withShadow(tile):
     return shadowed
 
 
-def makePlayer(facing, tileSize):
-    """The player facing one direction, with its shadow."""
-    picture = pygame.image.load(paths.resourcePath(PLAYER_PICTURE))
-    facingUp = shrinkToTile(picture, tileSize)
+def playerPictures():
+    """(standing picture, walk frames, the box they're all cut with): the player's full-size pictures, facing up."""
+    standing = pygame.image.load(paths.resourcePath(PLAYER_PICTURE))
+    sheet = pygame.image.load(paths.resourcePath(PLAYER_WALK_PICTURE))
+    frameSize = sheet.get_height()
+    frames = [sheet.subsurface(pygame.Rect(index * frameSize, 0, frameSize, frameSize)) for index in range(WALK_FRAMES)]
+    box = standing.get_bounding_rect().unionall([frame.get_bounding_rect() for frame in frames])
+    return standing, frames, box
+
+
+def facingTile(picture, box, facing, tileSize):
+    """A full-size picture facing up, shrunk to a tile, turned to face one direction, with its shadow."""
+    facingUp = shrinkToTile(picture, tileSize, box)
     return withShadow(pygame.transform.rotate(facingUp, -90 * PLAYER_TURNS[facing]))  # negative angles turn clockwise
+
+
+def makePlayer(facing, tileSize):
+    """The player standing, facing one direction."""
+    standing, _, box = playerPictures()
+    return facingTile(standing, box, facing, tileSize)
+
+
+def makePlayerWalk(facing, tileSize):
+    """The player's walk frames, facing one direction."""
+    _, frames, box = playerPictures()
+    return [facingTile(frame, box, facing, tileSize) for frame in frames]
 
 
 def enemyRoles(colors, fixedColors):
@@ -1309,6 +1334,7 @@ def buildSprites(colors, tileSize):
         "piles": [makeSurface(rows, pileRoles(colors, fixed), tileSize) for rows, fixed in PILE_SPRITES],
         "glowrock": makeShadowed(GLOWROCK, enemyRoles(colors, GLOWROCK_COLORS), tileSize),
         "player": {facing: makePlayer(facing, tileSize) for facing in PLAYER_TURNS},
+        "playerWalk": {facing: makePlayerWalk(facing, tileSize) for facing in PLAYER_TURNS},
         "enemies": {name: {f: makeShadowed(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
                     for name, (rows, fixed) in ENEMY_SPRITES.items()},
         "giants": {name: {f: makeGiantQuarters(facingRows(rows, name, f), enemyRoles(colors, fixed), tileSize) for f in FACINGS}
