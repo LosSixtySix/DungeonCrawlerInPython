@@ -62,7 +62,10 @@ class DiggingTests(unittest.TestCase):
         self.assertTrue(self.game.enemyMove)
 
     def test_the_floor_gives_way_into_a_hole(self):
-        swingsToBreak(self.game, self.target, lambda spot: ctrlInteract(self.game))
+        def swingAndWait(spot):
+            ctrlInteract(self.game)
+            self.game.enemyMove = False  # (the game's loop spends the swing's action: you can swing again)
+        swingsToBreak(self.game, self.target, swingAndWait)
         self.assertEqual(self.game.grid[self.target][0], expansion.HOLE)
         self.assertNotIn(self.target, digging.cracksHere(self.game))
 

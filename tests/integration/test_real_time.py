@@ -270,6 +270,22 @@ class HoldingInteractTests(RealTimeTest):
             self.frame()
         self.assertEqual(len(self.swings), 4)
 
+    def test_tapping_it_fast_swings_once_each_time_you_are_ready(self):
+        for frameNumber in range(60):  # a second, tapping it every 6 frames (a press waiting meets a new press)
+            if frameNumber % 6 == 0:
+                keyDown(self.game, self.interactKey)
+            self.frame()
+            self.assertLessEqual(len(self.swings), frameNumber // 15 + 1, "never two swings in one action's time")
+        self.assertEqual(len(self.swings), 4)
+
+    def test_two_presses_in_one_frame_are_one_swing_now_and_one_after(self):
+        keyDown(self.game, self.interactKey)
+        keyDown(self.game, self.interactKey)
+        self.frame()
+        self.assertEqual(len(self.swings), 1)
+        self.frames(20)  # (past the quarter second your swing takes)
+        self.assertEqual(len(self.swings), 2)
+
     def test_you_can_walk_while_holding_it_and_it_picks_up_at_the_next_wall(self):
         below = self.here + self.game.rowLength
         self.game.grid[below] = [FLOOR, 1]

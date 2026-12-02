@@ -580,7 +580,10 @@ class gameManager():
         aiming = self.throwing is not None
         if not aiming and self.isAction(event.key, "interact"):
             self.heldInteract = event  # (kept using while you hold it: repeatHeldInteract)
-        if not realtime.playerReady(self) and self.spendsAction(event, aiming):
+        # Busy: your last action isn't done, you've already acted this frame, or a key is already waiting (it goes
+        # this frame: this one takes its place). Otherwise two actions could happen for one action's time.
+        busy = not realtime.playerReady(self) or self.enemyMove or self.queuedKey is not None
+        if busy and self.spendsAction(event, aiming):
             self.turnAtOnce(event, aiming)
             self.queuedKey = event  # still busy with your last action: this happens as soon as you're ready
             self.queuedFromHolding = repeat
@@ -621,8 +624,9 @@ class gameManager():
 
     def playQueuedKey(self):
         """A key pressed while you were still busy happens now that you're ready (unless you've stopped playing
-        meanwhile: paused or crafting, or started or stopped aiming a throw)."""
-        if self.queuedKey is None or not realtime.playerReady(self):
+        meanwhile: paused or crafting, or started or stopped aiming a throw). Not in a frame you've already acted
+        in: it waits for that action to be done."""
+        if self.queuedKey is None or self.enemyMove or not realtime.playerReady(self):
             return
         event, self.queuedKey = self.queuedKey, None
         aiming = self.throwing is not None
@@ -4524,16 +4528,18 @@ class gameManager():
                 currentEnemy.lastPlayerPosition = rand.choice(list(visiblePositions))
 
             target = currentEnemy.lastPlayerPosition
-            direction = 1 if target > i else -1
+            rowStep = self.rowLength if target > i else -self.rowLength  # (a lower row has bigger positions)
+            columnStep = 1 if target % self.rowLength > i % self.rowLength else -1  # (but a lower row's tile to the
+            #                                    left is still a bigger position: its column says which way it is)
 
             if self.sameColumn(i, target):
-                newPosition = (direction * self.rowLength) + i
+                newPosition = i + rowStep
             elif self.sameRow(i, target):
-                newPosition = direction + i
+                newPosition = i + columnStep
             elif rand.randint(0, 1):
-                newPosition = (direction * self.rowLength) + i
+                newPosition = i + rowStep
             else:
-                newPosition = direction + i
+                newPosition = i + columnStep
 
             if newPosition not in self.grid:
                 currentEnemy.lastPlayerPosition = None

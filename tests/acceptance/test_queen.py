@@ -6,7 +6,6 @@ from unittest import mock
 
 from cruel.graphics import renderer
 from cruel.world import dwellers
-from cruel.world import livingfloors
 from cruel.world import queen
 from tests.helpers.metropolis import cityGame
 from tests.helpers.queen import BesideTheQueen
@@ -41,24 +40,22 @@ class HatchingCityTests(unittest.TestCase):
         _, dwellerQueen = queen.courtOf(game)
         for spot in game.grid:
             game.grid[spot][1] = 1
-        def grownUp():
-            return [unit for _, unit in dwellers.cityDwellers(game) if not queen.isEgg(unit)]
-        before = len(grownUp())
         dwellerQueen.dew = queen.DEW_TO_LAY
         game.enemyTurn()
         self.assertEqual(len(queen.waitingEggs(game)), queen.CLUTCH)
         game.change = True
         game.draw()  # (eggs on the map draw like any Dweller)
-        hatched = False
-        for _ in range(500):
-            game.enemyTurn()
-            eggsLeft = [unit for _, unit in dwellers.cityDwellers(game) if queen.isEgg(unit)] + queen.heldEggs(game)
-            if not eggsLeft:
-                hatched = True
-                break
-        self.assertTrue(hatched)
-        newcomers = len(grownUp()) - before + sum(len(waiting) for waiting in livingfloors.arrivals(game).values())
-        self.assertGreaterEqual(newcomers, queen.CLUTCH - 1, "the clutch hatched (one may already be off down a shaft)")
+        eggsLeft = True
+        with mock.patch.object(queen, "hatch", wraps=queen.hatch) as hatch:
+            for _ in range(500):
+                game.enemyTurn()
+                eggsLeft = [unit for _, unit in dwellers.cityDwellers(game) if queen.isEgg(unit)] + queen.heldEggs(game)
+                if not eggsLeft:
+                    break
+        self.assertFalse(eggsLeft)
+        # (counted as they hatch: counting the city's Dwellers after would miss any that have already gone down a
+        # shaft, and count any other Dweller coming or going)
+        self.assertEqual(hatch.call_count, queen.CLUTCH, "every egg of the clutch hatched")
 
 
 if __name__ == "__main__":
